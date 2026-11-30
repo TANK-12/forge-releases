@@ -157,14 +157,23 @@ def first_open_step() -> None:
 
 
 COMPAT = ["--rendering-method", "gl_compatibility", "--rendering-driver", "opengl3"]
-RENDERERS = [("the game's own renderer (Metal)" if ARCH == "arm64" else "the game's own renderer", [])]
+FOG_OFF = "[graphics]\n\nvolumetric_fog=false\n"
+RENDERERS: list[tuple[str, list[str], bool]] = [
+    ("the game's own renderer (Metal)" if ARCH == "arm64" else "the game's own renderer", [], False)
+]
 if ARCH == "arm64":
-    RENDERERS.append(("Vulkan through MoltenVK", ["--rendering-driver", "vulkan"]))
-RENDERERS.append(("the OpenGL compatibility renderer", COMPAT))
+    RENDERERS.append(("Metal with volumetric fog off", ["--rendering-driver", "metal"], True))
+    RENDERERS.append(("Vulkan through MoltenVK", ["--rendering-driver", "vulkan"], False))
+RENDERERS.append(("the OpenGL compatibility renderer", COMPAT, False))
 WORKING_ARGS: list[str] | None = None
 
 
-def bot_attempt(n: int, label: str, extra: list[str]) -> bool:
+def bot_attempt(n: int, label: str, extra: list[str], fog_off: bool = False) -> bool:
+    settings = USERDATA / "settings.cfg"
+    settings.unlink(missing_ok=True)
+    if fog_off:
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(FOG_OFF, encoding="utf-8")
     step(f"bot run {n}: menu, settings, test range ({label})")
     bot_out = OUT / f"bot-{n}"
     bot_out.mkdir(parents=True, exist_ok=True)
@@ -225,13 +234,20 @@ MENU_ARGS: list[str] | None = None
 
 def bot_run() -> None:
     global WORKING_ARGS
-    for n, (label, extra) in enumerate(RENDERERS, 1):
-        if bot_attempt(n, label, extra):
-            WORKING_ARGS = extra
-            verdict(True, "game runs: main menu and the test range", f"with {label}")
-            if n > 1:
-                note("INFO", "renderer note", "the first renderer failed on this virtual Mac (see above)")
-            return
+    ran: list[str] = []
+    for n, (label, extra, fog_off) in enumerate(RENDERERS, 1):
+        ok = bot_attempt(n, label, extra, fog_off)
+        if ok:
+            ran.append(label)
+            if WORKING_ARGS is None and not fog_off:
+                WORKING_ARGS = extra
+        # Apple silicon tries every renderer so the shots can be compared; Intel stops at the first that works.
+        if ok and ARCH != "arm64":
+            break
+    (USERDATA / "settings.cfg").unlink(missing_ok=True)
+    if ran:
+        verdict(True, "game runs: main menu and the test range", "with " + ", ".join(ran))
+        return
     if MENU_ARGS is not None:
         WORKING_ARGS = MENU_ARGS
         note("INFO", "renderer note", "the main menu drew, the test range did not finish in time on this virtual Mac")
