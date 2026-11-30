@@ -1,37 +1,16 @@
-#!/usr/bin/env python3
-"""Real-Mac checks of one Forge Mac download on a GitHub-hosted Mac runner
-(Relay tasks 678 and 1391). Runs on the mac-check branch of the releases
-repository only; the download page and main are untouched.
+"""Eighty Six on a GitHub Mac runner (Relay task 1663).
 
-    python3 mac-check/check.py <target>      # macos-arm64 or macos-x64
+Runs the Mac download the way a friend would and then some:
+ 1. fetch eightysix-macos.zip from a draft release, checksum it;
+ 2. unpack it as a Safari download (quarantine flag), move it to Applications;
+ 3. the page's first-open step (xattr line), then --version;
+ 4. a bot run: main menu, settings, the test range (walk, jump, skid), pause,
+    with the game's own shots plus screen grabs;
+ 5. a self-update from a signed loopback feed: the whole app is swapped, a
+    marker in the old app is gone, a save beside it stays, the new app runs;
+ 6. for information: the quarantined app opened by double-click (Gatekeeper).
 
-mac-check/expected.json names, per target, the archive under test ("new")
-and the Mac download people already have ("old"), each with its release tag,
-asset name and SHA-256. Every archive is checksummed before it is unpacked,
-so only the exact bytes that pass here can be published.
-
-Steps, each a PASS, FAIL or INFO line in out/results.txt:
- 1. download and checksum both archives;
- 2. unpack the new one as a Safari download opened in Finder (quarantine
-    flag, Archive Utility), Info.plist, the lowest macOS every Mach-O file
-    allows against LSMinimumSystemVersion, signatures (Apple silicon refuses
-    unsigned code, so there a bad one fails), and what Gatekeeper says;
- 3. the update path a person follows: the old app in /Applications, opened
-    with `open`, "On this computer" picked on its welcome page, a setting and
-    a note saved through the apps' own APIs, quit, the whole app replaced by
-    the new one, opened again: the place is remembered, the setting and the
-    note are back, a real native window is on screen, an app's backend
-    starts, Settings says how a Mac gets the next version, and a normal quit
-    leaves no process behind;
- 4. a fresh install's every-app smoke check with the flows that save things,
-    in a new home folder, with every app in the bundle accounted for;
- 5. the password-PDF and device-certificate code paths on the cryptography
-    each Mac gets (Intel keeps 48.0.1, the newest with an Intel Mac wheel);
- 6. for information: the quarantined app opened as a person double-clicks
-    it, and an ad hoc hardened-runtime signature (the shape Developer ID
-    signing would take) still starting a few apps.
-
-The job fails when any line is FAIL.
+Output: out/results.txt (PASS/FAIL/INFO lines) and pictures in out/.
 """
 
 from __future__ import annotations
@@ -43,24 +22,18 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
-import uuid
 from pathlib import Path
-from typing import Literal
 
-TARGET = sys.argv[1] if len(sys.argv) > 1 else ""
 HERE = Path(__file__).resolve().parent
-OUT = Path.cwd() / "out"
-WORK = Path(os.environ.get("RUNNER_TEMP") or "/tmp") / "forge"
-REPO = os.environ.get("GITHUB_REPOSITORY", "")
-APP = Path("/Applications/Forge.app")
-HUB = "http://127.0.0.1:8400"
-MARK = f"Mac upgrade check {uuid.uuid4().hex[:8]}"
-SCALE = 1.25
-ARCH = os.uname().machine  # arm64 or x86_64
+OUT = Path("out").resolve()
+REPO = os.environ.get("GITHUB_REPOSITORY", "TANK-12/forge-releases")
+APP = Path("/Applications/Eighty Six.app")
+EXE = APP / "Contents/MacOS/Eighty Six"
+USERDATA = Path.home() / "Library/Application Support/Godot/app_userdata/Eighty Six"
+ARCH = os.uname().machine
+FAILS: list[str] = []
 
 
 def note(kind: str, name: str, detail: str = "") -> None:
@@ -68,10 +41,12 @@ def note(kind: str, name: str, detail: str = "") -> None:
     print(line, flush=True)
     with open(OUT / "results.txt", "a", encoding="utf-8") as f:
         f.write(line + "\n")
+    if kind == "FAIL":
+        FAILS.append(name)
 
 
-def verdict(ok: bool, name: str, detail: str = "", soft: bool = False) -> bool:
-    note("PASS" if ok else ("INFO" if soft else "FAIL"), name, detail)
+def verdict(ok: bool, name: str, detail: str = "") -> bool:
+    note("PASS" if ok else "FAIL", name, detail)
     return ok
 
 
@@ -79,201 +54,38 @@ def step(words: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {words}", flush=True)
 
 
-def run(cmd: list[str], timeout: float = 600, **kw) -> subprocess.CompletedProcess:
+def run(cmd: list[str], timeout: float = 600) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, **kw
-        )
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:
         out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
         return subprocess.CompletedProcess(cmd, 124, out, f"timed out ({timeout} s)")
 
 
-def one_line(text: str, limit: int = 300) -> str:
+def one_line(text: str, limit: int = 400) -> str:
     return re.sub(r"\s+", " ", text or "").strip()[:limit]
-
-
-# -- HTTP ----------------------------------------------------------------------
-
-
-def http(
-    url: str, body: dict | None = None, headers: dict | None = None, timeout=20
-) -> tuple[int, str, str]:
-    """(status, text, final url); status 0 when nothing answered."""
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, headers=dict(headers or {}))
-    if data is not None:
-        req.add_header("Content-Type", "application/json")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, r.read().decode("utf-8", "replace"), r.geturl()
-    except urllib.error.HTTPError as e:
-        return e.code, e.read().decode("utf-8", "replace"), url
-    except Exception as e:  # refused, reset, timed out
-        return 0, str(e), url
-
-
-def wait_for(fn, seconds: float, every: float = 2.0):
-    end = time.monotonic() + seconds
-    while True:
-        got = fn()
-        if got or time.monotonic() > end:
-            return got
-        time.sleep(every)
-
-
-def hub_up() -> bool:
-    return http(HUB + "/forge/ping", timeout=4)[0] == 200
-
-
-def token() -> str:
-    _, text, _ = http(HUB + "/hub/index.html")
-    found = re.search(r'"token":\s*"([^"]+)"', text)
-    return found.group(1) if found else ""
-
-
-def bridge(tok: str, body: dict) -> tuple[int, str]:
-    status, text, _ = http(HUB + "/forge/bridge", body, {"X-Forge": tok})
-    return status, text
-
-
-def app_url(tok: str, name: str) -> str:
-    _, text, _ = http(f"{HUB}/hub/status.js?t={tok}")
-    found = re.search(r"window\.FORGE_STATUS = (.*?);\n", text)
-    try:
-        return str(json.loads(found.group(1))[name]["url"]).rstrip("/") if found else ""
-    except (KeyError, TypeError, ValueError):
-        return ""
-
-
-def started(tok: str, name: str, probe: str) -> str:
-    """Start one app through the hub's bridge (as its tile does) and wait
-    until its API answers; its base URL, or "" when it never did."""
-    bridge(tok, {"start": name})
-    url = wait_for(lambda: app_url(tok, name), 30)
-    if not url:
-        return ""
-    return url if wait_for(lambda: http(url + probe)[0] == 200, 240, 3) else ""
-
-
-# -- processes and windows ---------------------------------------------------
-
-
-def forge_pids() -> list[int]:
-    done = run(["pgrep", "-f", "Forge.app/Contents"], timeout=20)
-    return [int(p) for p in done.stdout.split()]
-
-
-def leftovers() -> str:
-    return one_line(run(["pgrep", "-fl", "Forge.app/Contents"], timeout=20).stdout)
-
-
-def stop_all() -> None:
-    for sig in ("-TERM", "-KILL"):
-        if not forge_pids():
-            return
-        run(["pkill", sig, "-f", "Forge.app/Contents"], timeout=20)
-        wait_for(lambda: not forge_pids(), 20, 1)
-
-
-WINDOWS = r"""
-import json, sys
-import Quartz
-pids = {int(p) for p in sys.argv[1:]}
-rows = []
-for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, 0) or []:
-    if int(w.get("kCGWindowOwnerPID", -1)) not in pids:
-        continue
-    b = w.get("kCGWindowBounds") or {}
-    rows.append({
-        "owner": str(w.get("kCGWindowOwnerName", "")),
-        "pid": int(w.get("kCGWindowOwnerPID", -1)),
-        "layer": int(w.get("kCGWindowLayer", 0)),
-        "onscreen": bool(w.get("kCGWindowIsOnscreen", False)),
-        "width": int(b.get("Width", 0)),
-        "height": int(b.get("Height", 0)),
-    })
-print(json.dumps(rows))
-"""
-
-
-def native_windows() -> list[dict]:
-    """On-screen, normal-layer windows owned by Forge's processes, read from
-    the window server with the app's own Python (pyobjc's Quartz ships for
-    pywebview)."""
-    python = APP / "Contents/Resources/forge/runtime/bin/python3"
-    pids = [str(p) for p in forge_pids()]
-    if not pids:
-        return []
-    done = run([str(python), "-I", "-c", WINDOWS, *pids], timeout=60)
-    try:
-        rows = json.loads(done.stdout or "[]")
-    except ValueError:
-        return []
-    return [
-        r
-        for r in rows
-        if r["onscreen"]
-        and r["layer"] == 0
-        and r["width"] >= 400
-        and r["height"] >= 300
-    ]
 
 
 def screenshot(name: str) -> None:
     run(["screencapture", "-x", str(OUT / f"{name}.png")], timeout=30)
 
 
-def open_app(label: str) -> bool:
-    step(f"open {label}")
-    done = run(["open", str(APP)], timeout=60)
-    if done.returncode:
-        note("INFO", f"{label} open", one_line(done.stderr))
-    return bool(wait_for(hub_up, 240, 2))
-
-
-def quit_app(label: str, graded: bool) -> None:
-    """A normal Mac quit (Forge > Quit, the same Apple event), then: no hub,
-    no Forge process left."""
-    step(f"quit {label}")
-    done = run(["osascript", "-e", 'tell application "Forge" to quit'], timeout=60)
-    gone = wait_for(lambda: not hub_up() and not forge_pids(), 45, 1)
-    how = "Quit (Apple event)"
-    if not gone:
-        note("INFO", f"{label} quit event", one_line(done.stderr or done.stdout))
-        tok = token()
-        if tok:
-            bridge(tok, {"forge": "quit"})  # the hub's own Quit
-        gone = wait_for(lambda: not hub_up() and not forge_pids(), 45, 1)
-        how = "the hub's Quit"
-    left = leftovers()
-    verdict(
-        bool(gone),
-        f"{label} quits with nothing left running",
-        how if gone else f"still running: {left}",
-        soft=not graded,
-    )
-    stop_all()
-
-
-# -- 1. the archives -----------------------------------------------------------
+def quarantined(path: Path) -> bool:
+    return run(["xattr", "-p", "com.apple.quarantine", str(path)], 30).returncode == 0
 
 
 def fetch(entry: dict, dest: Path) -> Path:
-    """One release asset (a draft's too) to dest, checksummed before use."""
     dest.mkdir(parents=True, exist_ok=True)
     file = dest / entry["asset"]
     query = (
         f'.[] | select(.tag_name == "{entry["tag"]}") | .assets[]'
         f' | select(.name == "{entry["asset"]}") | .id'
     )
-    found = run(
-        ["gh", "api", "--paginate", f"repos/{REPO}/releases", "--jq", query],
-        timeout=120,
-    )
-    ids = found.stdout.split()
+    ids = run(
+        ["gh", "api", "--paginate", f"repos/{REPO}/releases", "--jq", query], 120
+    ).stdout.split()
     if not ids:
-        note("FAIL", f"download {entry['asset']}", f"not in {entry['tag']}")
+        verdict(False, "download", f"{entry['asset']} not in {entry['tag']}")
         raise SystemExit(1)
     with open(file, "wb") as f:
         got = subprocess.run(
@@ -292,520 +104,198 @@ def fetch(entry: dict, dest: Path) -> Path:
         for block in iter(lambda: f.read(1 << 20), b""):
             sha.update(block)
     ok = got.returncode == 0 and sha.hexdigest() == entry["sha256"]
-    verdict(
-        ok,
-        f"checksum {entry['asset']}",
-        f"{file.stat().st_size} bytes, sha256 {sha.hexdigest()}"
-        + ("" if ok else f", expected {entry['sha256']}"),
-    )
+    verdict(ok, "checksum", f"{file.stat().st_size} bytes, sha256 {sha.hexdigest()}")
     if not ok:
         raise SystemExit(1)
     return file
 
 
-def quarantine(path: Path) -> None:
-    flag = f"0083;{int(time.time()):x};Safari;{uuid.uuid4()}".upper()
-    run(["xattr", "-w", "com.apple.quarantine", flag, str(path)], timeout=30)
-
-
-def unpack_like_finder(archive: Path) -> Path:
-    quarantine(archive)
-    run(["open", "-a", "Archive Utility", str(archive)], timeout=60)
-    app = archive.parent / "Forge/Forge.app"
-    wait_for(lambda: (app / "Contents/MacOS/Forge").exists(), 600, 2)
-    # Archive Utility quits by itself when it has written everything
-    wait_for(
-        lambda: run(["pgrep", "-x", "Archive Utility"], timeout=10).returncode != 0,
-        900,
-        3,
-    )
-    listed = run(["tar", "-tzf", str(archive)], timeout=600).stdout.splitlines()
-    files = sum(1 for n in listed if not n.endswith("/"))
-    there = sum(1 for p in (archive.parent / "Forge").rglob("*") if not p.is_dir())
-    if verdict(
-        app.is_dir() and there >= files,
-        "unpacks with Archive Utility (a Finder double-click)",
-        f"{there} of {files} files",
-    ):
-        return app
-    shutil.rmtree(archive.parent / "Forge", ignore_errors=True)
-    run(["tar", "-xzf", str(archive), "-C", str(archive.parent)], timeout=900)
-    return app
-
-
-# -- 2. the app's files --------------------------------------------------------
-
-MACHO = {
-    bytes.fromhex(m)
-    for m in (
-        "feedface",
-        "feedfacf",
-        "cefaedfe",
-        "cffaedfe",
-        "cafebabe",
-        "bebafeca",
-        "cafebabf",  # fat with 64-bit offsets
-        "bfbafeca",
-    )
-}
-CPU = {"arm64": 0x0100000C, "x86_64": 0x01000007}
-
-
-def cpu_types(head: bytes) -> set[int]:
-    """The CPU types a Mach-O file's first bytes say it holds: one for a thin
-    file, one per slice for a fat (universal) one."""
-    magic = head[:4]
-    if magic in (bytes.fromhex("cffaedfe"), bytes.fromhex("cefaedfe")):
-        return {int.from_bytes(head[4:8], "little")}
-    if magic in (bytes.fromhex("feedfacf"), bytes.fromhex("feedface")):
-        return {int.from_bytes(head[4:8], "big")}
-    fats: dict[bytes, tuple[Literal["big", "little"], int]] = {
-        bytes.fromhex("cafebabe"): ("big", 20),
-        bytes.fromhex("cafebabf"): ("big", 32),
-        bytes.fromhex("bebafeca"): ("little", 20),
-        bytes.fromhex("bfbafeca"): ("little", 32),
-    }
-    fat = fats.get(magic)
-    if not fat:
-        return set()
-    order, size = fat
-    count = min(int.from_bytes(head[4:8], order), 30)  # a Java class reads huge
-    return {
-        int.from_bytes(head[8 + i * size : 12 + i * size], order)
-        for i in range(count)
-        if len(head) >= 12 + i * size
-    }
-
-
-def min_macos(loads: str) -> list[str]:
-    """The lowest macOS each `otool -l` listing says it needs.
-
-    Only LC_BUILD_VERSION's minos and LC_VERSION_MIN_MACOSX's version count;
-    a linked library's "current version 62460.40.78" is not a macOS version.
-    """
-    found = []
-    for block in re.split(r"^Load command \d+$", loads, flags=re.M):
-        cmd = re.search(r"^\s*cmd (\S+)", block, flags=re.M)
-        key = {"LC_BUILD_VERSION": "minos", "LC_VERSION_MIN_MACOSX": "version"}.get(
-            cmd.group(1) if cmd else ""
-        )
-        if key:
-            found += re.findall(rf"^\s*{key} (\d+(?:\.\d+)*)\s*$", block, flags=re.M)
-    return found
-
-
-def version_tuple(text: str) -> tuple[int, ...]:
-    return tuple(int(x) for x in re.findall(r"\d+", text)[:3])
-
-
-def file_checks(app: Path) -> None:
-    plist = app / "Contents/Info.plist"
+def unpack_like_safari(zip_path: Path) -> None:
+    step("unpack as a Safari download")
+    flag = f"0083;{int(time.time()):x};Safari;"
+    run(["xattr", "-w", "com.apple.quarantine", flag, str(zip_path)], 30)
+    dl = Path.home() / "Downloads/eighty-six"
+    shutil.rmtree(dl, ignore_errors=True)
+    dl.mkdir(parents=True)
+    done = run(["ditto", "-x", "-k", str(zip_path), str(dl)], 600)
+    unpacked = dl / "Eighty Six.app"
     verdict(
-        run(["plutil", "-lint", str(plist)], timeout=30).returncode == 0, "Info.plist"
+        done.returncode == 0 and unpacked.is_dir(),
+        "unpack",
+        one_line(done.stderr) or "Eighty Six.app",
     )
-    raw = run(["plutil", "-convert", "json", "-o", "-", str(plist)], timeout=30)
-    info = json.loads(raw.stdout or "{}")
-    floor = str(info.get("LSMinimumSystemVersion") or "")
-    note(
-        "INFO",
-        "Info.plist",
-        f"version {info.get('CFBundleShortVersionString')},"
-        f" LSMinimumSystemVersion {floor or 'not set'},"
-        f" LSArchitecturePriority {info.get('LSArchitecturePriority')}",
-    )
-    total, unsigned, newest, newest_file = 0, [], (0,), ""
-    no_slice: list[str] = []
-    arch = "arm64" if ARCH == "arm64" else "x86_64"
-    for path in app.rglob("*"):
-        if path.is_symlink() or not path.is_file():
-            continue
-        with open(path, "rb") as f:
-            head = f.read(4096)
-            if head[:4] not in MACHO:
-                continue
-        if path.suffix == ".class":
-            continue
-        total += 1
-        if CPU[arch] not in cpu_types(head):
-            no_slice.append(str(path.relative_to(app)))
-        if run(["codesign", "-v", "--arch", arch, str(path)], timeout=60).returncode:
-            unsigned.append(str(path.relative_to(app)))
-        loads = run(["otool", "-arch", arch, "-l", str(path)], timeout=60).stdout
-        for found in min_macos(loads):
-            if version_tuple(found) > newest:
-                newest, newest_file = version_tuple(found), str(path.relative_to(app))
-    (OUT / "macho-unsigned.txt").write_text("\n".join(unsigned) + "\n")
-    (OUT / "macho-no-slice.txt").write_text("\n".join(no_slice) + "\n")
-    # a file without this Mac's part would pass the two checks below unread
-    verdict(
-        not no_slice,
-        f"every Mach-O file has a {arch} part",
-        f"{total} files, {len(no_slice)} without (macho-no-slice.txt)",
-    )
-    verdict(
-        not unsigned,
-        f"every Mach-O file has a valid signature for {arch}",
-        f"{total} files, {len(unsigned)} without (macho-unsigned.txt)",
-        # Apple silicon kills unsigned code; an Intel Mac runs it
-        soft=ARCH != "arm64",
-    )
-    shown = ".".join(map(str, newest))
-    verdict(
-        bool(floor) and newest <= version_tuple(floor),
-        "no Mach-O file needs a newer macOS than Info.plist promises",
-        f"newest needs {shown} ({newest_file}), plist says {floor}",
-    )
-    spctl = run(["spctl", "-a", "-vv", "-t", "exec", str(app)], timeout=120)
-    note(
-        "INFO",
-        "Gatekeeper on the downloaded app",
-        one_line(spctl.stderr + spctl.stdout),
-    )
-    check = run(["codesign", "-dv", str(app)], timeout=60)
-    note("INFO", "app signature", one_line(check.stderr or check.stdout))
-
-
-# -- 3. the update path --------------------------------------------------------
-
-
-def install(app: Path) -> None:
+    note("INFO", "quarantine on the unpacked app", str(quarantined(unpacked)))
+    spctl = run(["spctl", "-a", "-vv", "-t", "exec", str(unpacked)], 120)
+    note("INFO", "Gatekeeper verdict before first open", one_line(spctl.stderr + spctl.stdout))
     if APP.exists():
-        shutil.rmtree(APP)  # a whole new app, never merged over the old one
-    run(["ditto", str(app), str(APP)], timeout=900)
-    # the README's step for an unsigned app (Finder keeps the flag on a copy)
-    run(["xattr", "-dr", "com.apple.quarantine", str(APP)], timeout=300)
+        shutil.rmtree(APP)
+    done = run(["mv", str(unpacked), str(APP)], 300)
+    verdict(done.returncode == 0 and EXE.is_file(), "moved to Applications", str(APP))
+    archs = run(["lipo", "-archs", str(EXE)], 60).stdout.strip()
+    verdict(set(archs.split()) >= {"arm64", "x86_64"}, "universal binary", archs)
+    sig = run(["codesign", "-dv", "--verbose=2", str(APP)], 60)
+    note("INFO", "signature", one_line(sig.stderr, 300))
+    plist = run(["defaults", "read", str(APP / "Contents/Info"), "CFBundleShortVersionString"], 30)
+    note("INFO", "bundle version", plist.stdout.strip())
 
 
-def save_things(label: str) -> None:
-    tok = token()
-    _, text, _ = http(f"{HUB}/forge/place?t={tok}")
-    state = json.loads(text or "{}")
-    if state.get("mode") != "ready":
-        status, text = http(
-            HUB + "/forge/place",
-            {"do": "use", "path": state.get("computer", "")},
-            {"X-Forge": tok},
-        )[:2]
-        verdict(
-            status == 200 and '"ok": true' in text,
-            f"{label} welcome: On this computer",
-            f"{state.get('computer')} -> HTTP {status} {one_line(text, 160)}",
-        )
-    settings = started(tok, "settings", "/api/settings")
-    if verdict(bool(settings), f"{label} Settings starts", settings):
-        http(settings + "/api/settings", {"text_scale": SCALE})
-        _, text, _ = http(settings + "/api/settings")
-        got = (json.loads(text or "{}").get("settings") or {}).get("text_scale")
-        verdict(got == SCALE, f"{label} text size saved", f"text_scale {got}")
-    notes = started(tok, "notes", "/api/notes")
-    if verdict(bool(notes), f"{label} Notes starts", notes):
-        status, text, _ = http(
-            notes + "/api/notes", {"notebook": "", "text": f"# {MARK}\nKept."}
-        )
-        made = json.loads(text or "{}") if status == 200 else {}
-        (OUT / "note-id.txt").write_text(str(made.get("id", "")))
-        verdict(bool(made.get("id")), f"{label} note saved", f"id {made.get('id')}")
-
-
-def things_kept(label: str, tok: str) -> None:
-    settings = started(tok, "settings", "/api/settings")
-    if verdict(bool(settings), f"{label} Settings backend starts", settings):
-        _, text, _ = http(settings + "/api/settings")
-        got = (json.loads(text or "{}").get("settings") or {}).get("text_scale")
-        verdict(got == SCALE, f"{label} keeps the text size", f"text_scale {got}")
-    notes = started(tok, "notes", "/api/notes")
-    if verdict(bool(notes), f"{label} Notes backend starts", notes):
-        made = (OUT / "note-id.txt").read_text().strip()
-        _, text, _ = http(f"{notes}/api/note?id={urllib.parse.quote(made)}")
-        _, listing, _ = http(notes + "/api/notes")
-        verdict(
-            MARK in text and made in listing,
-            f"{label} keeps the note",
-            f"id {made}: {one_line(text, 120)}",
-        )
-
-
-def update_path(old: Path, new: Path, version: str) -> None:
-    install(old)
-    if not verdict(open_app("old app"), "old app opens", "hub answered"):
-        return
-    save_things("old app")
-    quit_app("old app", graded=False)
-    install(new)
-    if not verdict(open_app("new app"), "new app opens over the old one's data"):
-        return
-    _, ping, _ = http(HUB + "/forge/ping")
-    verdict(f'"version": "{version}"' in ping, "new app's version", one_line(ping))
-    # Forge answers /forge/ping a moment before begin() has read where.json
-    # (serve() runs first; the window opens only after begin), so the hub
-    # may still say welcome for that moment: wait for it to settle.
-    began = time.monotonic()
-    where = wait_for(
-        lambda: (lambda w: w if w.endswith("/hub/index.html") else "")(
-            http(HUB + "/hub/index.html")[2]
-        ),
-        30,
-        1,
-    )
+def first_open_step() -> None:
+    step("first-open step from the page")
+    done = run(["xattr", "-dr", "com.apple.quarantine", str(APP)], 300)
     verdict(
-        bool(where),
-        "new app remembers the place (no welcome page)",
-        f"{where or http(HUB + '/hub/index.html')[2]}"
-        f" after {time.monotonic() - began:.0f} s",
+        done.returncode == 0 and not quarantined(APP),
+        "xattr line clears the quarantine",
+        one_line(done.stderr) or "no quarantine left",
     )
-    shown = wait_for(native_windows, 90, 3)
-    screenshot("new-app-open")
+    ver = run([str(EXE), "--headless", "--", "--version"], 180)
+    print(ver.stdout[-2000:], ver.stderr[-2000:], flush=True)
     verdict(
-        bool(shown),
-        "a native Forge window is on screen",
-        json.dumps(shown or []) + " (new-app-open.png)",
+        ver.returncode == 0 and "Eighty Six 0.2.0-alpha" in ver.stdout,
+        "--version",
+        one_line(" | ".join(l for l in ver.stdout.splitlines() if "Eighty Six" in l)),
     )
-    tok = token()
-    _, text, _ = http(f"{HUB}/forge/update?t={tok}")
-    (OUT / "update-state.json").write_text(text)
-    verdict(
-        "does not update itself" in text and "download page" in text,
-        "Settings, Updates says to get the next version from the download page",
+
+
+def bot_run() -> None:
+    step("bot run: menu, settings, test range")
+    bot_out = OUT / "bot"
+    bot_out.mkdir(parents=True, exist_ok=True)
+    log = open(OUT / "bot-run.log", "w", encoding="utf-8")
+    proc = subprocess.Popen(
+        [str(EXE), "--", f"--bot={HERE / 'smoke.json'}", f"--out={bot_out}", "--png", "--size=1280x720"],
+        stdout=log,
+        stderr=subprocess.STDOUT,
     )
-    things_kept("new app", tok)
-    screenshot("new-app-apps-open")
-    quit_app("new app", graded=True)
+    stop = threading.Event()
 
+    def grabs() -> None:
+        n = 0
+        while not stop.wait(8) and n < 12:
+            n += 1
+            screenshot(f"screen-{n:02d}")
 
-# -- 4. a fresh install's every-app smoke ------------------------------------
-
-
-def every_app() -> None:
-    home = WORK / "home-fresh"
-    home.mkdir(parents=True, exist_ok=True)
-    step("every-app smoke (fresh home)")
-    log = OUT / "smoke.log"
-    with open(log, "w") as f:
-        code = subprocess.run(
-            [
-                str(APP / "Contents/MacOS/Forge"),
-                "--smoke",
-                "--smoke-writes",
-                "--window",
-                "none",
-                "--report",
-                str(OUT / "smoke.json"),
-            ],
-            env={**os.environ, "HOME": str(home)},
-            stdout=f,
-            stderr=subprocess.STDOUT,
-            timeout=2400,
-        ).returncode
-    stop_all()
+    t = threading.Thread(target=grabs, daemon=True)
+    t.start()
     try:
-        report = json.loads((OUT / "smoke.json").read_text())
-    except (OSError, ValueError):
-        report = {"results": []}
-    rows = report.get("results") or []
-    failed = [r for r in rows if not r.get("ok")]
+        code = proc.wait(timeout=1200)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        code = 124
+    stop.set()
+    t.join(5)
+    log.close()
+    report_path = bot_out / "report.json"
+    report = {}
+    if report_path.is_file():
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    shots = report.get("shots", [])
+    files = sorted(p.name for p in bot_out.glob("*.png"))
+    note("INFO", "bot GPU", str(report.get("gpu", "?")))
+    note("INFO", "bot shots", ", ".join(files) or "none")
+    errs = report.get("errors", [])
+    note("INFO", "bot errors", one_line(json.dumps(errs), 600) if errs else "none")
     verdict(
-        bool(code == 0 and rows and not failed),
-        "every-app smoke with saving flows",
-        f"{len(rows) - len(failed)} of {len(rows)} checks passed, exit {code}"
-        + (f"; failed: {[r['check'] for r in failed][:12]}" if failed else ""),
+        code == 0 and any("main-menu" in f for f in files) and any("range" in f for f in files),
+        "game runs: main menu and the test range",
+        f"exit {code}, {len(files)} shots ({len(shots)} in report)",
     )
-    shipped = sorted(
-        p.parent.name
-        for p in (APP / "Contents/Resources/forge/apps").glob("*/forge_app.json")
+    tail = (OUT / "bot-run.log").read_text(encoding="utf-8", errors="replace").splitlines()
+    print("\n".join(tail[-60:]), flush=True)
+
+
+def update_check() -> None:
+    step("self-update from a signed loopback feed")
+    serve = Path.home() / "feed"
+    shutil.rmtree(serve, ignore_errors=True)
+    serve.mkdir()
+    shutil.copy2(HERE / "test-feed.signed.json", serve / "test-feed.signed.json")
+    shutil.copy2(Path("work/eightysix-macos.zip"), serve / "eightysix-macos.zip")
+    server = subprocess.Popen(
+        [sys.executable, "-m", "http.server", "8686", "--bind", "127.0.0.1", "--directory", str(serve)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
-    checked = {
-        m.group(1) for r in rows if (m := re.fullmatch(r"app (\S+)", r["check"]))
-    }
-    logs = log.read_text(errors="replace")
-    for extra in (home / "Library/Logs/Forge").glob("*.log"):
-        logs += extra.read_text(errors="replace")
-    skipped = set(re.findall(r"skip app (\S+): not for this computer", logs))
-    missing = [n for n in shipped if n not in checked and n not in skipped]
-    verdict(
-        not missing,
-        "every app in the bundle was smoke-checked",
-        f"{len(shipped)} apps, {len(checked)} checked, {len(skipped)} not for this"
-        f" computer {sorted(skipped)}, missing {missing}",
-    )
-
-
-# -- 5. the cryptography swap --------------------------------------------------
-
-CRYPTO = r"""
-import io, json, subprocess
-import pypdf
-from pypdf._crypt_providers import crypt_provider
-import forge_devices
-out = {"provider": list(crypt_provider)}
-try:
-    import cryptography
-    out["cryptography"] = cryptography.__version__
-except ImportError:
-    out["cryptography"] = None
-w = pypdf.PdfWriter()
-w.add_blank_page(200, 200)
-w.encrypt("pw-1391", algorithm="AES-256")
-buf = io.BytesIO()
-w.write(buf)
-r = pypdf.PdfReader(io.BytesIO(buf.getvalue()))
-out["pdf_locked"] = bool(r.is_encrypted)
-out["pdf_wrong_password"] = int(r.decrypt("wrong"))
-r = pypdf.PdfReader(io.BytesIO(buf.getvalue()))
-out["pdf_opened"] = int(r.decrypt("pw-1391")) > 0 and len(r.pages) == 1
-cert, key = forge_devices.ensure_cert()
-text = subprocess.run(["openssl", "x509", "-in", str(cert), "-noout", "-text"],
-                      capture_output=True, text=True).stdout
-out["cert_p256"] = "prime256v1" in text or "P-256" in text
-out["key_private"] = oct(key.stat().st_mode & 0o777)
-print(json.dumps(out))
-"""
-
-
-def crypto_paths() -> None:
-    forge = APP / "Contents/Resources/forge"
-    folder = WORK / "devices-check"
-    shutil.rmtree(folder, ignore_errors=True)
+    time.sleep(2)
+    marker = APP / "Contents/Resources/old-copy-marker.txt"
+    marker.write_text("old", encoding="utf-8")
+    save = USERDATA / "saves/check-save.txt"
+    save.parent.mkdir(parents=True, exist_ok=True)
+    save.write_text("keep me", encoding="utf-8")
+    result = USERDATA / "update/.update-result.json"
+    result.unlink(missing_ok=True)
+    started = time.time()
     done = run(
-        [str(forge / "runtime/bin/python3"), "-c", CRYPTO],
-        timeout=120,
-        env={
-            **os.environ,
-            "PYTHONPATH": f"{forge / 'shared'}:{forge}",
-            "FORGE_DEVICES_DIR": str(folder),
-        },
+        [
+            str(EXE),
+            "--headless",
+            "--",
+            "--apply-update",
+            "--update-feed=http://127.0.0.1:8686/test-feed.signed.json",
+            "--update-force-version=0.1.0-alpha",
+            "--no-relaunch",
+        ],
+        900,
     )
-    try:
-        got = json.loads(done.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        got = {}
-    (OUT / "crypto.json").write_text(json.dumps(got, indent=2) + one_line(done.stderr))
-    want = "48.0.1" if TARGET == "macos-x64" else "50.0.2"
-    verdict(
-        got.get("cryptography") == want,
-        "the cryptography this Mac's download pins",
-        f"{got.get('cryptography')} (pinned {want})",
-    )
-    verdict(
-        bool(
-            got.get("provider", [""])[0] == "cryptography"
-            and got.get("pdf_locked")
-            and got.get("pdf_wrong_password") == 0
-            and got.get("pdf_opened")
-        ),
-        "password PDFs lock and open",
-        json.dumps(got),
-    )
-    verdict(
-        bool(got.get("cert_p256")) and got.get("key_private") == "0o600",
-        "Devices makes its P-256 certificate",
-        one_line(done.stderr, 200),
-    )
+    print(done.stdout[-3000:], done.stderr[-1500:], flush=True)
+    last = [l for l in done.stdout.splitlines() if l.startswith("{")]
+    verdict(done.returncode == 0, "--apply-update downloads, verifies and hands over", one_line(last[-1] if last else done.stdout[-300:]))
+    for _ in range(240):
+        if result.is_file():
+            break
+        time.sleep(0.5)
+    res = json.loads(result.read_text(encoding="utf-8")) if result.is_file() else {}
+    verdict(bool(res.get("ok")), "swap helper result", json.dumps(res) + f" after {time.time() - started:.0f} s")
+    verdict(not marker.exists() and EXE.is_file(), "whole app replaced", "old marker gone, new app in place")
+    verdict(save.read_text(encoding="utf-8") == "keep me", "saves kept", str(save))
+    left = [p.name for p in Path("/Applications").glob(".eightysix-update-*")]
+    verdict(not left and not (USERDATA / "update/.update-stage").exists(), "no leftovers", ", ".join(left) or "none")
+    sig = run(["codesign", "--verify", "--deep", "--strict", str(APP)], 120)
+    note("INFO", "signature after update", one_line(sig.stderr) or "valid")
+    ver = run([str(EXE), "--headless", "--", "--version"], 180)
+    verdict("Eighty Six 0.2.0-alpha" in ver.stdout, "updated app runs", "--version after the swap")
+    server.terminate()
+
+    step("reopen like the updater does (open -n)")
+    done = run(["open", "-n", str(APP)], 60)
+    time.sleep(25)
+    screenshot("after-update-open")
+    pids = run(["pgrep", "-f", str(EXE)], 30).stdout.split()
+    verdict(bool(pids), "open -n starts the updated app", f"{len(pids)} process(es)")
+    time.sleep(5)
+    verdict(not result.exists(), "game read the update result on start", "result file consumed")
+    for pid in pids:
+        run(["kill", pid], 10)
+    time.sleep(3)
 
 
-# -- 6. for information --------------------------------------------------------
-
-
-def quarantined_open(app: Path) -> None:
-    """What a person who skips the README's step sees: the downloaded,
-    still-flagged app double-clicked."""
-    step("quarantined open")
-    copy = WORK / "q/Forge.app"
-    run(["ditto", str(app), str(copy)], timeout=900)
-    quarantine(copy)
-    done = run(["open", str(copy)], timeout=60)
+def quarantined_open() -> None:
+    step("for information: quarantined app double-clicked")
+    copy = Path.home() / "Desktop/Eighty Six.app"
+    shutil.rmtree(copy, ignore_errors=True)
+    run(["ditto", str(APP), str(copy)], 600)
+    flag = f"0083;{int(time.time()):x};Safari;"
+    run(["xattr", "-w", "com.apple.quarantine", flag, str(copy)], 30)
+    done = run(["open", str(copy)], 60)
     time.sleep(15)
     screenshot("quarantined-open")
-    note(
-        "INFO",
-        "quarantined app opened directly",
-        f"open exit {done.returncode}; Forge "
-        + ("started (Gatekeeper let it)" if hub_up() else "did not start")
-        + " (quarantined-open.png)",
-    )
-    stop_all()
-    run(["pkill", "-f", "CoreServicesUIAgent"], timeout=10)
-
-
-ENTITLEMENTS = """<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
-<key>com.apple.security.cs.disable-library-validation</key><true/>
-</dict></plist>
-"""
-
-
-def hardened_signature() -> None:
-    step("ad hoc hardened signature")
-    signed = WORK / "signed/Forge.app"
-    run(["ditto", str(APP), str(signed)], timeout=900)
-    ent = WORK / "ent.plist"
-    ent.write_text(ENTITLEMENTS)
-    sign = ["codesign", "--force", "-s", "-", "--options", "runtime"]
-    for path in signed.rglob("*"):
-        if path.is_file() and not path.is_symlink():
-            with open(path, "rb") as f:
-                if f.read(4) in MACHO:
-                    run([*sign, "--entitlements", str(ent), str(path)], timeout=60)
-    run([*sign, "--entitlements", str(ent), str(signed)], timeout=300)
-    strict = run(
-        ["codesign", "--verify", "--deep", "--strict", str(signed)], timeout=600
-    )
-    home = WORK / "home-signed"
-    home.mkdir(parents=True, exist_ok=True)
-    smoke = run(
-        [
-            str(signed / "Contents/MacOS/Forge"),
-            "--smoke",
-            "--window",
-            "none",
-            "--apps",
-            "notes,office,files,pdf,devices",
-            "--report",
-            str(OUT / "smoke-hardened.json"),
-        ],
-        timeout=900,
-        env={**os.environ, "HOME": str(home)},
-    )
-    stop_all()
-    note(
-        "INFO",
-        "ad hoc hardened-runtime signature (Developer ID's shape)",
-        f"verify exit {strict.returncode}, smoke of 5 apps exit {smoke.returncode}",
-    )
+    note("INFO", "quarantined app opened directly", one_line(done.stderr) or "see quarantined-open.png")
 
 
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
-    WORK.mkdir(parents=True, exist_ok=True)
-    plan = json.loads((HERE / "expected.json").read_text())[TARGET]
-    product = run(["sw_vers"], timeout=20).stdout
-    note(
-        "INFO",
-        "runner",
-        f"{TARGET} on {one_line(product)}, {ARCH},"
-        f" Gatekeeper {one_line(run(['spctl', '--status'], timeout=20).stdout)}",
-    )
-    new = fetch(plan["new"], WORK / "new")
-    old = fetch(plan["old"], WORK / "old")
-    run(["tar", "-xzf", str(old), "-C", str(old.parent)], timeout=900)
-    app = unpack_like_finder(new)
-    file_checks(app)
-    stop_all()
-    update_path(old.parent / "Forge/Forge.app", app, plan["new"]["version"])
-    stop_all()
-    install(app)
-    crypto_paths()
-    every_app()
-    quarantined_open(app)
-    hardened_signature()
-    for log in (Path.home() / "Library/Logs/Forge").glob("*.log"):
-        shutil.copy(log, OUT / f"user-{log.name}")
-    lines = (OUT / "results.txt").read_text().splitlines()
-    fails = [line for line in lines if line.startswith("FAIL")]
-    note("INFO", "done", f"{len(fails)} failed")
-    return 1 if fails else 0
+    (OUT / "results.txt").write_text("", encoding="utf-8")
+    sw = run(["sw_vers"], 30).stdout
+    note("INFO", "runner", f"{one_line(sw)} {ARCH}")
+    entry = json.loads((HERE / "expected.json").read_text(encoding="utf-8"))
+    zip_path = fetch(entry, Path("work"))
+    unpack_like_safari(zip_path)
+    first_open_step()
+    bot_run()
+    update_check()
+    quarantined_open()
+    note("INFO", "summary", f"{len(FAILS)} failed: {', '.join(FAILS) or 'none'}")
+    return 1 if FAILS else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

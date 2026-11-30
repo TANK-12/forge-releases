@@ -1,0 +1,5 @@
+{
+  "format": 1,
+  "manifest_json": "{\"notes\":[\"Mac runner update check (loopback only, Relay task 1663)\"],\"project\":\"eightysix\",\"released\":\"2026-12-01\",\"serial\":1795690001,\"targets\":{\"macos-universal\":{\"files\":[{\"bytes\":452138773,\"executable\":false,\"name\":\"eightysix-macos.zip\",\"sha256\":\"2e10dbfadab39984cd79a9347f6d4bc0be4afe51027b583e7ab655920b202aa8\",\"url\":\"http://127.0.0.1:8686/eightysix-macos.zip\"}]}},\"version\":\"0.2.0-alpha\"}",
+  "signature_b64": "I+8opw+XdpNj927JFzSHVA+K5oBmfiAsqFAqhrW1okGbrY1OHXMa6+lKD+o6FtYps+4Z92xvWS3BN6NpaQdYQKpIqtW7GzoPpWhIkYK0Dud6RpunEFgh+p2wMTHIJIS3v9FX1TTgIOpogXRkjbqnELhVrvGl9Ev3Pc//ddc15VeBp71asZvFPLZ13TJoYvAnPx84Xuu58G70K9U+x1Y8kLaY26dgM/eOfD2cublTWkqv0vqMKQgEmUX8Ff2irNsBMmUSGzzY2pCgGJmLqvIomu/Xut06CvNJSa9W/GTArq9JRwZpq3x8LP/uAewlB7FrBSO9QFxB1v12QhFHr5GIIQ=="
+}
