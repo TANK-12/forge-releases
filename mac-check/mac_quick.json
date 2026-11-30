@@ -1,0 +1,16 @@
+{
+ "name": "mac_quick",
+ "_about": "Mac runner check (Relay task 1663): main menu, then straight to the test range with no level wait (slow virtual GPUs load past the bot's 90 s level rule), walk, pause, quit.",
+ "steps": [
+  {"at": 0.0, "setting": "controls.sprint_mode", "value": "hold"},
+  {"at": 1.5, "shot": "main-menu"},
+  {"at": 2.0, "goto": "map:test_range"},
+  {"at": 2.3, "shot": "loading"},
+  {"at": 6.0, "shot": "range-settled"},
+  {"at": 6.5, "press": "move_forward", "for": 3.0},
+  {"at": 8.5, "shot": "range-walking"},
+  {"at": 10.0, "goto": "pause"},
+  {"at": 10.6, "shot": "range-pause"},
+  {"at": 11.0, "quit": true}
+ ]
+}

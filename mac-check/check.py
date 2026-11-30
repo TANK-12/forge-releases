@@ -171,7 +171,7 @@ def bot_attempt(n: int, label: str, extra: list[str]) -> bool:
     log_path = OUT / f"bot-run-{n}.log"
     log = open(log_path, "w", encoding="utf-8")
     proc = subprocess.Popen(
-        [str(EXE), *extra, "--", f"--bot={HERE / 'smoke.json'}", f"--out={bot_out}", "--png", "--size=1280x720"],
+        [str(EXE), *extra, "--", f"--bot={HERE / 'mac_quick.json'}", f"--out={bot_out}", "--png", "--size=960x540"],
         stdout=log,
         stderr=subprocess.STDOUT,
     )
@@ -179,14 +179,14 @@ def bot_attempt(n: int, label: str, extra: list[str]) -> bool:
 
     def grabs() -> None:
         k = 0
-        while not stop.wait(8) and k < 12:
+        while not stop.wait(8 if k < 6 else 45) and k < 36:
             k += 1
             screenshot(f"screen-{n}-{k:02d}")
 
     t = threading.Thread(target=grabs, daemon=True)
     t.start()
     try:
-        code = proc.wait(timeout=1200)
+        code = proc.wait(timeout=2400)
     except subprocess.TimeoutExpired:
         proc.kill()
         code = 124
@@ -204,7 +204,11 @@ def bot_attempt(n: int, label: str, extra: list[str]) -> bool:
     note("INFO", f"bot {n} shots", ", ".join(files) or "none")
     errs = report.get("errors", [])
     note("INFO", f"bot {n} errors", one_line(json.dumps(errs), 600) if errs else "none")
-    ok = code == 0 and any("main-menu" in f for f in files) and any("range" in f for f in files)
+    global MENU_ARGS
+    menu = any("main-menu" in f for f in files)
+    if menu and MENU_ARGS is None:
+        MENU_ARGS = extra
+    ok = code == 0 and menu and any("range" in f for f in files)
     first_err = [l for l in text.splitlines() if l.startswith("ERROR")][:3]
     note(
         "INFO",
@@ -216,6 +220,9 @@ def bot_attempt(n: int, label: str, extra: list[str]) -> bool:
     return ok
 
 
+MENU_ARGS: list[str] | None = None
+
+
 def bot_run() -> None:
     global WORKING_ARGS
     for n, (label, extra) in enumerate(RENDERERS, 1):
@@ -225,7 +232,10 @@ def bot_run() -> None:
             if n > 1:
                 note("INFO", "renderer note", "the first renderer failed on this virtual Mac (see above)")
             return
-    verdict(False, "game runs: main menu and the test range", "no renderer worked")
+    if MENU_ARGS is not None:
+        WORKING_ARGS = MENU_ARGS
+        note("INFO", "renderer note", "the main menu drew, the test range did not finish in time on this virtual Mac")
+    verdict(False, "game runs: main menu and the test range", "no renderer finished the test range")
 
 
 def wait_for_server(url: str) -> bool:
