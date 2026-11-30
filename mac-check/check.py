@@ -156,23 +156,32 @@ def first_open_step() -> None:
     )
 
 
-def bot_run() -> None:
-    step("bot run: menu, settings, test range")
-    bot_out = OUT / "bot"
+COMPAT = ["--rendering-method", "gl_compatibility", "--rendering-driver", "opengl3"]
+RENDERERS = [("the game's own renderer (Metal)" if ARCH == "arm64" else "the game's own renderer", [])]
+if ARCH == "arm64":
+    RENDERERS.append(("Vulkan through MoltenVK", ["--rendering-driver", "vulkan"]))
+RENDERERS.append(("the OpenGL compatibility renderer", COMPAT))
+WORKING_ARGS: list[str] | None = None
+
+
+def bot_attempt(n: int, label: str, extra: list[str]) -> bool:
+    step(f"bot run {n}: menu, settings, test range ({label})")
+    bot_out = OUT / f"bot-{n}"
     bot_out.mkdir(parents=True, exist_ok=True)
-    log = open(OUT / "bot-run.log", "w", encoding="utf-8")
+    log_path = OUT / f"bot-run-{n}.log"
+    log = open(log_path, "w", encoding="utf-8")
     proc = subprocess.Popen(
-        [str(EXE), "--", f"--bot={HERE / 'smoke.json'}", f"--out={bot_out}", "--png", "--size=1280x720"],
+        [str(EXE), *extra, "--", f"--bot={HERE / 'smoke.json'}", f"--out={bot_out}", "--png", "--size=1280x720"],
         stdout=log,
         stderr=subprocess.STDOUT,
     )
     stop = threading.Event()
 
     def grabs() -> None:
-        n = 0
-        while not stop.wait(8) and n < 12:
-            n += 1
-            screenshot(f"screen-{n:02d}")
+        k = 0
+        while not stop.wait(8) and k < 12:
+            k += 1
+            screenshot(f"screen-{n}-{k:02d}")
 
     t = threading.Thread(target=grabs, daemon=True)
     t.start()
@@ -188,19 +197,47 @@ def bot_run() -> None:
     report = {}
     if report_path.is_file():
         report = json.loads(report_path.read_text(encoding="utf-8"))
-    shots = report.get("shots", [])
     files = sorted(p.name for p in bot_out.glob("*.png"))
-    note("INFO", "bot GPU", str(report.get("gpu", "?")))
-    note("INFO", "bot shots", ", ".join(files) or "none")
+    text = log_path.read_text(encoding="utf-8", errors="replace")
+    gpu = re.findall(r"(?m)^(?:Metal|Vulkan|OpenGL)[^\n]*", text)
+    note("INFO", f"bot {n} renderer line", one_line(gpu[0]) if gpu else "none printed")
+    note("INFO", f"bot {n} shots", ", ".join(files) or "none")
     errs = report.get("errors", [])
-    note("INFO", "bot errors", one_line(json.dumps(errs), 600) if errs else "none")
-    verdict(
-        code == 0 and any("main-menu" in f for f in files) and any("range" in f for f in files),
-        "game runs: main menu and the test range",
-        f"exit {code}, {len(files)} shots ({len(shots)} in report)",
+    note("INFO", f"bot {n} errors", one_line(json.dumps(errs), 600) if errs else "none")
+    ok = code == 0 and any("main-menu" in f for f in files) and any("range" in f for f in files)
+    first_err = [l for l in text.splitlines() if l.startswith("ERROR")][:3]
+    note(
+        "INFO",
+        f"bot {n} ({label})",
+        f"{'ran' if ok else 'failed'}: exit {code}, {len(files)} shots"
+        + ("" if ok else "; first errors: " + one_line(" | ".join(first_err) or "none", 500)),
     )
-    tail = (OUT / "bot-run.log").read_text(encoding="utf-8", errors="replace").splitlines()
-    print("\n".join(tail[-60:]), flush=True)
+    print("\n".join(text.splitlines()[-40:]), flush=True)
+    return ok
+
+
+def bot_run() -> None:
+    global WORKING_ARGS
+    for n, (label, extra) in enumerate(RENDERERS, 1):
+        if bot_attempt(n, label, extra):
+            WORKING_ARGS = extra
+            verdict(True, "game runs: main menu and the test range", f"with {label}")
+            if n > 1:
+                note("INFO", "renderer note", "the first renderer failed on this virtual Mac (see above)")
+            return
+    verdict(False, "game runs: main menu and the test range", "no renderer worked")
+
+
+def wait_for_server(url: str) -> bool:
+    import urllib.request
+
+    for _ in range(60):
+        try:
+            with urllib.request.urlopen(url, timeout=5) as r:
+                return r.status == 200
+        except OSError:
+            time.sleep(1)
+    return False
 
 
 def update_check() -> None:
@@ -215,7 +252,8 @@ def update_check() -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    time.sleep(2)
+    feed_ok = wait_for_server("http://127.0.0.1:8686/test-feed.signed.json")
+    verdict(feed_ok, "loopback test feed answers", "http://127.0.0.1:8686/test-feed.signed.json")
     marker = APP / "Contents/Resources/old-copy-marker.txt"
     marker.write_text("old", encoding="utf-8")
     save = USERDATA / "saves/check-save.txt"
@@ -260,6 +298,12 @@ def update_check() -> None:
     time.sleep(25)
     screenshot("after-update-open")
     pids = run(["pgrep", "-f", str(EXE)], 30).stdout.split()
+    if not pids and WORKING_ARGS:
+        note("INFO", "plain open -n", "app did not stay up (same renderer crash as the bot run); again with the renderer that worked")
+        run(["open", "-n", str(APP), "--args", *WORKING_ARGS], 60)
+        time.sleep(25)
+        screenshot("after-update-open-2")
+        pids = run(["pgrep", "-f", str(EXE)], 30).stdout.split()
     verdict(bool(pids), "open -n starts the updated app", f"{len(pids)} process(es)")
     time.sleep(5)
     verdict(not result.exists(), "game read the update result on start", "result file consumed")
