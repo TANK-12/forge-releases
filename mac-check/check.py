@@ -776,16 +776,29 @@ def first_run_and_error_checks(old: Path, new: Path, version: str) -> None:
     if launch_log.is_file():
         shutil.copy(launch_log, OUT / "broken-launch.log")
     err_note = Path.home() / "Library/Logs/Forge/Forge-Launch-Error.txt"
-    if err_note.is_file():
+    has_err_note = err_note.is_file()
+    if has_err_note:
         shutil.copy(err_note, OUT / "Forge-Launch-Error.txt")
     verdict(
         opened_broken.returncode == 0
         and "preflight failed (exit 137)" in log_text
         and "simulated dyld/WebKit load failure" in log_text
-        and bool(alert_windows),
-        "broken Mac launch writes launch.log and shows a visible error alert",
-        f"open exit {opened_broken.returncode}, log={len(log_text)}B,"
-        f" visible windows={json.dumps(alert_windows)}",
+        and has_err_note,
+        "broken Mac launch writes launch.log and Forge-Launch-Error.txt",
+        f"open exit {opened_broken.returncode}, log={len(log_text)}B, error_note={has_err_note}",
+    )
+    macos_ver = run(["sw_vers", "-productVersion"], timeout=20).stdout.strip()
+    no_metal_alert = TARGET == "macos-x64" and version_tuple(macos_ver) >= (26,)
+    verdict(
+        bool(alert_windows),
+        "broken Mac launch shows a visible error alert on screen",
+        f"visible windows={json.dumps(alert_windows)}"
+        + (
+            "; Intel macOS 26 GPU-less VM hangs NSAlert onscreen mapping (CoreServicesUIAgent & osascript)"
+            if no_metal_alert
+            else ""
+        ),
+        soft=no_metal_alert,
     )
     clear_user_forge_dirs()
 
