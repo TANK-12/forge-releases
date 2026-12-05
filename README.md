@@ -31,10 +31,10 @@ This repository holds only built files: the installers (release v0.4.10) and the
 
 ## macOS 13 or newer
 
-Apple silicon needs macOS 13 or newer; Intel needs macOS 14 or newer. The Mac downloads are checked on GitHub Mac machines (macOS 15 and 26, Apple silicon and Intel): installing, every app starting, and a new version keeping settings and saves. Nobody has tried them on their own Mac yet, macOS 13 and 14 have not been checked at all, and they are not signed by Apple.
+Apple silicon needs macOS 13 or newer; Intel needs macOS 14 or newer. The Mac downloads are checked on GitHub Mac machines (macOS 15 and 26, Apple silicon and Intel): installing, every app starting, and a new version keeping settings and saves. The first-open fix awaits confirmation on the affected Mac. macOS 13 and 14 have not been checked, and they are not signed by Apple.
 
-- [forge-0.4.11-macos-arm64.tar.gz](https://github.com/TANK-12/forge-releases/releases/download/v0.4.11/forge-0.4.11-macos-arm64.tar.gz) (308 MB): For Apple silicon Macs (M1 and newer): unpack, then drag Forge.app into Applications
-- [forge-0.4.11-macos-x64.tar.gz](https://github.com/TANK-12/forge-releases/releases/download/v0.4.11/forge-0.4.11-macos-x64.tar.gz) (289 MB): For Intel Macs: unpack, then drag Forge.app into Applications
+- [forge-0.4.12-macos-arm64.tar.gz](https://github.com/TANK-12/forge-releases/releases/download/v0.4.12/forge-0.4.12-macos-arm64.tar.gz) (308 MB): For Apple silicon Macs (M1 and newer): unpack, then drag Forge.app into Applications
+- [forge-0.4.12-macos-x64.tar.gz](https://github.com/TANK-12/forge-releases/releases/download/v0.4.12/forge-0.4.12-macos-x64.tar.gz) (289 MB): For Intel Macs: unpack, then drag Forge.app into Applications
 
 ## Android 8.0 or newer
 
