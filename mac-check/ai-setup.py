@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import shutil
 import subprocess
 import tempfile
 import urllib.request
@@ -23,12 +24,32 @@ class Browser:
     """One disposable headless Chrome page for the real bundled guide."""
 
     def __init__(self, url: str) -> None:
-        self.profile = tempfile.TemporaryDirectory(prefix="forge-ai-ui-")
         chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        last_error: Exception | None = None
+        for _ in range(2):
+            try:
+                self._open_once(chrome, url)
+                return
+            except (
+                Exception
+            ) as exc:  # noqa: BLE001  # retry disposable Chrome startup once
+                last_error = exc
+                self.close()
+        assert last_error is not None
+        raise last_error
+
+    def _open_once(self, chrome: str, url: str) -> None:
+        self.profile = tempfile.TemporaryDirectory(
+            prefix="forge-ai-ui-", ignore_cleanup_errors=True
+        )
         self.process = subprocess.Popen(
             [
                 chrome,
                 "--headless=new",
+                "--disable-gpu",
+                "--disable-dev-shm-usage",
+                "--disable-extensions",
+                "--disable-background-networking",
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--remote-debugging-port=0",
@@ -40,16 +61,39 @@ class Browser:
             stderr=subprocess.DEVNULL,
         )
         endpoint = Path(self.profile.name) / "DevToolsActivePort"
-        if not mac.wait_for(endpoint.is_file, 45, 0.2):
-            self.close()
-            raise RuntimeError("Headless Chrome did not start")
-        port = endpoint.read_text().splitlines()[0]
-        with urllib.request.urlopen(
-            f"http://127.0.0.1:{port}/json/list", timeout=10
-        ) as response:
-            pages = json.load(response)
-        page = next(page for page in pages if page.get("type") == "page")
-        self.socket = connect(page["webSocketDebuggerUrl"], open_timeout=20)
+        port = mac.wait_for(
+            lambda: (
+                endpoint.read_text().splitlines()[0].strip()
+                if endpoint.is_file() and endpoint.read_text().splitlines()
+                else ""
+            ),
+            45,
+            0.2,
+        )
+        if not port:
+            raise RuntimeError("Headless Chrome did not publish DevToolsActivePort")
+
+        def find_page() -> dict | None:
+            try:
+                with urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/json/list", timeout=5
+                ) as response:
+                    pages = json.load(response)
+            except (OSError, ValueError):
+                return None
+            return next(
+                (
+                    item
+                    for item in pages
+                    if item.get("type") == "page" and item.get("webSocketDebuggerUrl")
+                ),
+                None,
+            )
+
+        page = mac.wait_for(find_page, 45, 0.5)
+        if not page:
+            raise RuntimeError("Headless Chrome page target did not answer")
+        self.socket = connect(page["webSocketDebuggerUrl"], open_timeout=30)
         self.number = 0
         self.call("Page.enable")
 
@@ -80,13 +124,18 @@ class Browser:
 
     def close(self) -> None:
         if hasattr(self, "socket"):
-            self.socket.close()
-        self.process.terminate()
-        try:
-            self.process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait(timeout=10)
+            try:
+                self.socket.close()
+            except OSError:
+                pass
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=10)
+        shutil.rmtree(self.profile.name, ignore_errors=True)
         self.profile.cleanup()
 
 
@@ -94,34 +143,53 @@ def main() -> int:
     mac.stop_all()
     if not mac.verdict(mac.open_app("AI setup"), "AI setup native Forge starts"):
         return 1
-    token = mac.token()
-    guide = mac.started(token, "guide", "/api/guide")
-    if not mac.verdict(bool(guide), "Setup guide backend starts on Mac"):
-        return 1
-    status, text, _ = mac.http(guide + "/api/guide")
-    steps = {step["id"] for step in json.loads(text).get("steps", [])}
-    mac.verdict(
-        status == 200 and {"ai-keys", "ai-plans", "local-ai"} <= steps,
-        "Mac first-run guide offers keys, plans and local AI",
-    )
-    browser = Browser(guide + "/#step=ai-plans")
+    browser: Browser | None = None
     try:
+        token = mac.token()
+        guide = mac.started(token, "guide", "/api/guide")
+        if not mac.verdict(bool(guide), "Setup guide backend starts on Mac"):
+            return 1
+        status, text, _ = mac.http(guide + "/api/guide")
+        steps = {step["id"] for step in json.loads(text).get("steps", [])}
+        mac.verdict(
+            status == 200 and {"ai-keys", "ai-plans", "local-ai"} <= steps,
+            "Mac first-run guide offers keys, plans and local AI",
+        )
+        browser = Browser(guide + "/#step=ai-plans")
         tile = "[...document.querySelectorAll('.tile')].find(tile => /Google/.test(tile.querySelector('h3')?.textContent || ''))"
         visible = mac.wait_for(lambda: browser.js(f"!!({tile})"), 30, 0.5)
         mac.verdict(bool(visible), "Gemini plan has a visible sign-in button")
         browser.shot("ai-plans-before.png")
         browser.js(f"({tile}).querySelector('button').click()")
-        got = mac.wait_for(
-            lambda: browser.js(
+
+        def gemini_state() -> str:
+            assert browser is not None
+            href = browser.js(
                 f"({tile})?.querySelector('a[href^=\"https://accounts.google.com/\"]')?.getAttribute('href') || ''"
-            ),
-            300,
-            1,
+            )
+            if href:
+                return str(href)
+            failed = browser.js(
+                f"[...(({tile})?.querySelectorAll('button') || [])].some(b => b.textContent.trim() === 'Try again')"
+            )
+            return "FAILED" if failed else ""
+
+        outcome = mac.wait_for(gemini_state, 300, 1)
+        got = bool(outcome and outcome != "FAILED")
+        detail = (
+            "Google link shown, without using any account or paid model"
+            if got
+            else str(
+                browser.js(
+                    f"({tile})?.querySelector('[role=\"status\"]')?.textContent || ''"
+                )
+                or "No Google link shown"
+            )
         )
         mac.verdict(
-            bool(got),
+            got,
             "Gemini installs and reaches Google's real sign-in link",
-            "Google link shown, without using any account or paid model",
+            detail,
         )
         browser.shot("ai-gemini-signin.png")
         status, _, _ = mac.http(
@@ -166,7 +234,8 @@ def main() -> int:
         mac.verdict(fake_key not in body, "Saved API key is not echoed in the guide")
         browser.shot("ai-key-saved.png")
     finally:
-        browser.close()
+        if browser is not None:
+            browser.close()
         mac.quit_app("AI setup", graded=True)
     return (
         1
