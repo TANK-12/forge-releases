@@ -729,6 +729,11 @@ def first_run_and_error_checks(old: Path, new: Path, version: str) -> None:
     before_osa = exact_pids("osascript")
     before_te = exact_pids("TextEdit")
     launch_log = Path.home() / "Library/Logs/Forge/launch.log"
+    # A launch.log over 5 MB is moved to launch.log.1 before the next launch
+    # writes to it (Relay task 1830's launcher hardening, ae7420d16).
+    launch_log.parent.mkdir(parents=True, exist_ok=True)
+    big_log = 5_100_000
+    launch_log.write_bytes(b"x" * big_log)
     opened_broken = run(["open", "-n", str(broken_app)], timeout=30)
     alert_windows: list[dict] = []
     try:
@@ -786,6 +791,19 @@ def first_run_and_error_checks(old: Path, new: Path, version: str) -> None:
         and has_err_note,
         "broken Mac launch writes launch.log and Forge-Launch-Error.txt",
         f"open exit {opened_broken.returncode}, log={len(log_text)}B, error_note={has_err_note}",
+    )
+    rotated = launch_log.with_name("launch.log.1")
+    rotated_size = rotated.stat().st_size if rotated.is_file() else 0
+    verdict(
+        rotated_size == big_log and len(log_text) < 100_000,
+        "a launch.log over 5 MB is rotated to launch.log.1 before the launch writes",
+        f"launch.log.1={rotated_size}B, launch.log={len(log_text)}B",
+    )
+    verdict(
+        "cleared quarantine across the app and retried" in log_text
+        and log_text.count("preflight failed") == 1,
+        "a failed preflight clears quarantine, retries once, then reports",
+        one_line(log_text, 400),
     )
     macos_ver = run(["sw_vers", "-productVersion"], timeout=20).stdout.strip()
     no_metal_alert = TARGET == "macos-x64" and version_tuple(macos_ver) >= (26,)
@@ -902,9 +920,73 @@ def update_path(old: Path, new: Path, version: str) -> None:
         "does not update itself" in text and "download page" in text,
         "Settings, Updates says to get the next version from the download page",
     )
+    github_check(tok, version)
     things_kept("new app", tok)
     screenshot("new-app-apps-open")
     quit_app("new app", graded=True)
+
+
+def newest_release_for(target: str) -> tuple[str, str]:
+    """(newest Forge version with a file for target, newest Forge version at
+    all) on the public releases repo, read here independently of Forge."""
+    status, text, _ = http(
+        "https://api.github.com/repos/TANK-12/forge-releases/releases?per_page=100",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "mac-check"},
+        timeout=30,
+    )
+    if status != 200:
+        return "", ""
+    try:
+        items = json.loads(text)
+    except ValueError:
+        return "", ""
+    with_file, newest = "", ""
+    for item in items if isinstance(items, list) else []:
+        if item.get("draft") or item.get("prerelease"):
+            continue
+        found = re.fullmatch(r"v(\d+(?:\.\d+)+)", str(item.get("tag_name") or ""))
+        if not found:
+            continue
+        ver = found.group(1)
+        if not newest or version_tuple(ver) > version_tuple(newest):
+            newest = ver
+        names = [str(a.get("name") or "") for a in item.get("assets") or []]
+        if any(target in n for n in names) and (
+            not with_file or version_tuple(ver) > version_tuple(with_file)
+        ):
+            with_file = ver
+    return with_file, newest
+
+
+def github_check(tok: str, version: str) -> None:
+    """Settings, Updates, Check GitHub on the new copy: it names the newest
+    release that has a file for this Mac, never one made for other systems
+    only (Relay task 1840; 0.4.12 said 0.4.13 was out with no Mac file)."""
+    expected, newest = newest_release_for(TARGET)
+    _, text, _ = http(
+        f"{HUB}/forge/update",
+        {"check_github": True},
+        {"X-Forge": tok},
+        timeout=60,
+    )
+    (OUT / "update-github.json").write_text(text)
+    try:
+        answer = json.loads(text)
+    except ValueError:
+        answer = {}
+    said = str(answer.get("said") or "")
+    gh = answer.get("github_release") or {}
+    named = str(gh.get("version") or "") if isinstance(gh, dict) else ""
+    unreachable = not expected or "Could not reach" in said
+    newer_wanted = bool(expected) and version_tuple(expected) > version_tuple(version)
+    verdict(
+        named == expected
+        and ("is out" in said if newer_wanted else "up to date" in said),
+        "Check GitHub names the newest release with a file for this Mac",
+        f"said={said!r}, named={named}, expected={expected},"
+        f" newest any system={newest}",
+        soft=unreachable,
+    )
 
 
 # -- 4. a fresh install's every-app smoke ------------------------------------

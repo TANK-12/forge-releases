@@ -1,30 +1,30 @@
 {
   "macos-arm64": {
     "new": {
+      "tag": "mac-check-0.4.13",
+      "asset": "forge-0.4.13-macos-arm64.tar.gz",
+      "sha256": "01880f6ac6bc9bc890642bd90ea5648c838a51291a9c84f20a91cb00f0c7953f",
+      "version": "0.4.13"
+    },
+    "old": {
       "tag": "v0.4.12",
       "asset": "forge-0.4.12-macos-arm64.tar.gz",
       "sha256": "1db7d6e0120ed7a3bbb6eb2fa534c469e85ed65343fa48d617ac05d1e4724fab",
       "version": "0.4.12"
-    },
-    "old": {
-      "tag": "v0.4.11",
-      "asset": "forge-0.4.11-macos-arm64.tar.gz",
-      "sha256": "7a069636420321a73d2dfdee7c9d51b3e6320ce62c4aa34262e6f3ac8e287579",
-      "version": "0.4.11"
     }
   },
   "macos-x64": {
     "new": {
+      "tag": "mac-check-0.4.13",
+      "asset": "forge-0.4.13-macos-x64.tar.gz",
+      "sha256": "7bb514d25e652bcecc998a224de6bab352da0b6f21668fa4046af8541f5daa7e",
+      "version": "0.4.13"
+    },
+    "old": {
       "tag": "v0.4.12",
       "asset": "forge-0.4.12-macos-x64.tar.gz",
       "sha256": "12ae2c173dc9967149f6eb014a5b1a0c6b18ac28445a091054a3fb05a34cf958",
       "version": "0.4.12"
-    },
-    "old": {
-      "tag": "v0.4.11",
-      "asset": "forge-0.4.11-macos-x64.tar.gz",
-      "sha256": "81f8849b51db047f6bf4df51153daed7f34e5a43eaae5d31df480f4d9b9a2473",
-      "version": "0.4.11"
     }
   }
 }
