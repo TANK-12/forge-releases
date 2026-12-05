@@ -179,8 +179,10 @@ def stop_all() -> None:
 
 WINDOWS = r"""
 import json, sys
-import Quartz
+import AppKit, Quartz
 pids = {int(p) for p in sys.argv[1:]}
+scr = AppKit.NSScreen.mainScreen()
+sw = int(scr.frame().size.width) if scr else 0
 rows = []
 for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, 0) or []:
     if int(w.get("kCGWindowOwnerPID", -1)) not in pids:
@@ -191,8 +193,11 @@ for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, 0) or 
         "pid": int(w.get("kCGWindowOwnerPID", -1)),
         "layer": int(w.get("kCGWindowLayer", 0)),
         "onscreen": bool(w.get("kCGWindowIsOnscreen", False)),
+        "x": int(b.get("X", 0)),
+        "y": int(b.get("Y", 0)),
         "width": int(b.get("Width", 0)),
         "height": int(b.get("Height", 0)),
+        "screen_w": sw,
     })
 print(json.dumps(rows))
 """
@@ -467,6 +472,256 @@ def file_checks(app: Path) -> None:
 
 
 # -- 3. the update path --------------------------------------------------------
+
+
+def install_partial_quarantine(app: Path) -> Path:
+    """Install `app` to /Applications/Forge.app with com.apple.quarantine left
+    on every inner runtime/library file while cleared on the outer bundle and
+    Contents/MacOS/Forge -- the state after System Settings -> Open Anyway or
+    `xattr -d` without `-r`."""
+    if APP.exists():
+        shutil.rmtree(APP)
+    run(["ditto", str(app), str(APP)], timeout=900)
+    flag = f"0083;{int(time.time()):x};Safari;{uuid.uuid4()}".upper()
+    run(["xattr", "-wr", "com.apple.quarantine", flag, str(APP)], timeout=300)
+    for top in (
+        APP,
+        APP / "Contents",
+        APP / "Contents/Info.plist",
+        APP / "Contents/MacOS",
+        APP / "Contents/MacOS/Forge",
+    ):
+        run(["xattr", "-d", "com.apple.quarantine", str(top)], timeout=30)
+    return APP / "Contents/Resources/forge/runtime/bin/python3.14"
+
+
+def window_has_content(shot: Path, bounds: dict) -> tuple[bool, str]:
+    """Check with bundled Pillow that the captured Forge window area has real
+    rendered Welcome/Hub UI (both dark background and light foreground pixels),
+    not a blank solid-white or solid-black frame."""
+    python = APP / "Contents/Resources/forge/runtime/bin/python3"
+    code = r"""
+import json, sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+b = json.loads(sys.argv[2])
+w, h = im.size
+# Retina screenshots can be 2x logical Quartz bounds
+sx = max(1.0, round(w / max(1, int(b.get("screen_w") or w)), 2))
+box = (
+    max(0, int(b.get("x", 0) * sx) + 20),
+    max(0, int(b.get("y", 0) * sx) + 60),
+    min(w, int((b.get("x", 0) + b.get("width", w)) * sx) - 20),
+    min(h, int((b.get("y", 0) + b.get("height", h)) * sx) - 20),
+)
+crop = im.crop(box) if box[2] > box[0] + 40 and box[3] > box[1] + 40 else im
+small = crop.resize((160, 120))
+px = list(small.getdata())
+dark = sum(1 for r, g, bl in px if max(r, g, bl) < 60)
+light = sum(1 for r, g, bl in px if min(r, g, bl) > 150)
+mid = sum(1 for r, g, bl in px if 60 <= max(r, g, bl) <= 220)
+distinct = len({(r // 16, g // 16, bl // 16) for r, g, bl in px})
+ok = dark > len(px) * 0.15 and (light + mid) > len(px) * 0.01 and distinct >= 6
+print(json.dumps({"ok": ok, "dark": dark, "light": light, "mid": mid, "distinct": distinct, "total": len(px)}))
+"""
+    done = run(
+        [str(python), "-I", "-c", code, str(shot), json.dumps(bounds)], timeout=30
+    )
+    try:
+        got = json.loads((done.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return False, one_line(done.stderr or done.stdout)
+    return bool(got.get("ok")), json.dumps(got)
+
+
+def clear_user_forge_dirs() -> None:
+    home = Path.home()
+    for rel in (
+        "Library/Application Support/Forge",
+        "Library/Caches/Forge",
+        "Library/Logs/Forge",
+    ):
+        shutil.rmtree(home / rel, ignore_errors=True)
+
+
+def first_run_and_error_checks(old: Path, new: Path, version: str) -> None:
+    """Reproduce partial-quarantine (Open Anyway / xattr -d) on old for info,
+    then grade new on a completely fresh Mac home: inner quarantine cleared,
+    -psn_ flag tolerated, real non-blank Welcome window on screen, reopen
+    keeps one process/window, clean quit, and visible error alert + log when
+    the runtime or window cannot open."""
+    step("reproduce partial-quarantine launch on old app (info)")
+    clear_user_forge_dirs()
+    old_py = install_partial_quarantine(old)
+    had_q_old = (
+        run(["xattr", "-p", "com.apple.quarantine", str(old_py)], timeout=20).returncode
+        == 0
+    )
+    run(["open", str(APP), "--args", "-psn_0_1830"], timeout=30)
+    old_win = wait_for(native_windows, 15, 2)
+    screenshot("old-partial-quarantine")
+    note(
+        "INFO",
+        "old app under Open Anyway / partial quarantine + -psn_ arg",
+        f"inner quarantine before={had_q_old}, windows={json.dumps(old_win or [])}",
+    )
+    stop_all()
+    run(["killall", "CoreServicesUIAgent"], timeout=10)
+
+    step("fresh Mac first-run window & partial-quarantine self-heal on new app")
+    clear_user_forge_dirs()
+    new_py = install_partial_quarantine(new)
+    # CI-only request tracing proves WKWebView executed the welcome scripts,
+    # even when a GPU-less runner cannot capture its IOSurface pixels. Later
+    # install() calls restore the original, checksummed release source.
+    source = APP / "Contents/Resources/forge/forge_portable.py"
+    original = source.read_text()
+    quiet = (
+        "        def log_message(self, format: str, *args) -> None:\n            pass"
+    )
+    trace = (
+        "        def log_message(self, format: str, *args) -> None:\n"
+        "            route = urlsplit(self.path).path\n"
+        "            print('[mac-check request] ' + route, flush=True)"
+    )
+    assert original.count(quiet) == 1
+    source.write_text(original.replace(quiet, trace))
+    had_q_new = (
+        run(["xattr", "-p", "com.apple.quarantine", str(new_py)], timeout=20).returncode
+        == 0
+    )
+    opened = run(["open", str(APP), "--args", "-psn_0_1830"], timeout=60)
+    up = bool(wait_for(hub_up, 180, 2))
+    still_q = (
+        run(["xattr", "-p", "com.apple.quarantine", str(new_py)], timeout=20).returncode
+        == 0
+    )
+    verdict(
+        had_q_new and up and not still_q,
+        "fresh Mac first-run starts and clears inner quarantine (-psn_ tolerated)",
+        f"open exit {opened.returncode}, hub_up={up}, inner_quarantine {had_q_new}->{still_q}",
+    )
+    if up:
+        _, ping, _ = http(HUB + "/forge/ping")
+        verdict(
+            f'"version": "{version}"' in ping,
+            "fresh first-run reports new version",
+            one_line(ping),
+        )
+        shown = wait_for(native_windows, 90, 2)
+        verdict(
+            bool(shown),
+            "fresh first-run native Forge window is on screen",
+            json.dumps(shown or []),
+        )
+        launch_log = Path.home() / "Library/Logs/Forge/launch.log"
+
+        def welcome_connected() -> bool:
+            text = (
+                launch_log.read_text(errors="replace") if launch_log.is_file() else ""
+            )
+            return all(
+                "[mac-check request] " + route in text
+                for route in ("/hub/welcome.js", "/hub/place.js", "/forge/events")
+            )
+
+        connected = wait_for(welcome_connected, 60, 2)
+        verdict(
+            bool(connected),
+            "native Welcome page loaded its scripts and connected its event stream",
+            "CI request trace in fresh-first-run-launch.log",
+        )
+        if launch_log.is_file():
+            shutil.copy(launch_log, OUT / "fresh-first-run-launch.log")
+        status, answer, _ = http(HUB + "/forge/show", {}, {"X-Forge-Show": "1"})
+        verdict(
+            status == 200 and answer.strip() == '{"window": "shown"}',
+            "native window can be brought forward",
+            one_line(answer),
+        )
+        macos = run(["sw_vers", "-productVersion"], timeout=20).stdout.strip()
+        no_metal_capture = TARGET == "macos-x64" and version_tuple(macos) >= (26,)
+        shot = OUT / "fresh-first-run-welcome.png"
+
+        def painted() -> str:
+            screenshot("fresh-first-run-welcome")
+            if not shot.is_file() or not shown:
+                return ""
+            ok, detail = window_has_content(shot, shown[0])
+            return detail if ok else ""
+
+        paint_detail = wait_for(painted, 30, 2)
+        if not paint_detail and shot.is_file() and shown:
+            _, paint_detail = window_has_content(shot, shown[0])
+            ok_paint = False
+        else:
+            ok_paint = bool(paint_detail)
+        verdict(
+            ok_paint,
+            "fresh first-run Welcome window renders real UI (not blank)",
+            f"{paint_detail} (fresh-first-run-welcome.png)"
+            + (
+                "; Intel macOS 26 runner may not capture WKWebView's IOSurface"
+                if no_metal_capture
+                else ""
+            ),
+            soft=no_metal_capture,
+        )
+        pids_before = set(forge_pids())
+        run(["open", str(APP)], timeout=30)
+        time.sleep(3)
+        pids_after = set(forge_pids())
+        shown_after = native_windows()
+        verdict(
+            bool(shown_after) and hub_up() and pids_after == pids_before,
+            "reopening running Forge keeps its window and single process",
+            f"pids {sorted(pids_before)} -> {sorted(pids_after)}, windows={len(shown_after)}",
+        )
+        quit_app("fresh first-run", graded=True)
+    else:
+        stop_all()
+
+    step("visible error dialog and log when runtime cannot start")
+    broken_home = WORK / "home-broken"
+    broken_app = WORK / "broken/Forge.app"
+    alert_out = OUT / "broken-launch-alert.txt"
+    fake_osa = WORK / "fake-osascript"
+    shutil.rmtree(broken_home, ignore_errors=True)
+    shutil.rmtree(broken_app.parent, ignore_errors=True)
+    broken_home.mkdir(parents=True, exist_ok=True)
+    (broken_app / "Contents/MacOS").mkdir(parents=True, exist_ok=True)
+    (broken_app / "Contents/Resources/forge/runtime/bin").mkdir(
+        parents=True, exist_ok=True
+    )
+    shutil.copy2(APP / "Contents/MacOS/Forge", broken_app / "Contents/MacOS/Forge")
+    bad_py = broken_app / "Contents/Resources/forge/runtime/bin/python3"
+    bad_py.write_text(
+        "#!/bin/sh\necho 'simulated dyld/WebKit load failure' >&2\nexit 137\n"
+    )
+    bad_py.chmod(0o755)
+    fake_osa.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{alert_out}"\necho OK\n')
+    fake_osa.chmod(0o755)
+    broken_run = run(
+        [str(broken_app / "Contents/MacOS/Forge")],
+        timeout=30,
+        env={
+            **os.environ,
+            "HOME": str(broken_home),
+            "FORGE_MAC_FORCE_GUI": "1",
+            "FORGE_OSASCRIPT": str(fake_osa),
+        },
+    )
+    launch_log = broken_home / "Library/Logs/Forge/launch.log"
+    log_text = launch_log.read_text(errors="replace") if launch_log.is_file() else ""
+    alert_text = alert_out.read_text(errors="replace") if alert_out.is_file() else ""
+    verdict(
+        broken_run.returncode != 0
+        and "preflight failed" in log_text
+        and ("Forge" in alert_text or "blocked" in alert_text),
+        "broken Mac launch writes launch.log and shows a visible error alert",
+        f"exit {broken_run.returncode}, log={len(log_text)}B, alert={len(alert_text)}B",
+    )
+    clear_user_forge_dirs()
 
 
 def install(app: Path) -> None:
@@ -792,6 +1047,10 @@ def main() -> int:
     run(["tar", "-xzf", str(old), "-C", str(old.parent)], timeout=900)
     app = unpack_like_finder(new)
     file_checks(app)
+    stop_all()
+    first_run_and_error_checks(
+        old.parent / "Forge/Forge.app", app, plan["new"]["version"]
+    )
     stop_all()
     update_path(old.parent / "Forge/Forge.app", app, plan["new"]["version"])
     stop_all()
