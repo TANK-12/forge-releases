@@ -16,18 +16,18 @@ Website: https://openzenith.app/
 
 Issues: [report a problem here](https://github.com/TANK-12/forge-releases/issues/new) (say your Forge version and system).
 
-This repository holds only built files: the installers (release v0.4.10) and the update packs Forge downloads (the rolling 'Update packs' releases, with a list signed by the owner's key). The download page is https://tank-12.github.io/forge-releases/.
+This repository holds only built files: the installers (release v0.4.13) and the update packs Forge downloads (the rolling 'Update packs' releases, with a list signed by the owner's key). The download page is https://tank-12.github.io/forge-releases/.
 
 ## Windows 10 and 11
 
-- [Forge-Web-Setup-0.4.10.exe](https://github.com/TANK-12/forge-releases/releases/download/v0.4.10/Forge-Web-Setup-0.4.10.exe) (3 MB): Small setup: downloads only the apps you pick
-- [Forge-Setup-0.4.10.exe](https://github.com/TANK-12/forge-releases/releases/download/v0.4.10/Forge-Setup-0.4.10.exe) (204 MB): Full setup: everything in one file, installs offline
+- [Forge-Web-Setup-0.4.13.exe](https://github.com/TANK-12/forge-releases/releases/download/v0.4.13/Forge-Web-Setup-0.4.13.exe) (3 MB): Small setup: downloads only the apps you pick
+- [Forge-Setup-0.4.13.exe](https://github.com/TANK-12/forge-releases/releases/download/v0.4.13/Forge-Setup-0.4.13.exe) (232 MB): Full setup: everything in one file, installs offline
 
 ## Linux (x64)
 
-- [Forge-0.4.10-x86_64.AppImage](https://github.com/TANK-12/forge-releases/releases/download/v0.4.10/Forge-0.4.10-x86_64.AppImage) (266 MB): Double-click to install: Forge goes into your apps menu, with the AI tools ticked
-- [forge-get-0.4.10-linux-x64.sh](https://github.com/TANK-12/forge-releases/releases/download/v0.4.10/forge-get-0.4.10-linux-x64.sh) (12 kB): Small installer script: downloads only the apps you pick
-- [forge-0.4.10-linux-x64.tar.gz](https://github.com/TANK-12/forge-releases/releases/download/v0.4.10/forge-0.4.10-linux-x64.tar.gz) (281 MB): Full download: unpack, then run ./Forge/forge --install
+- [Forge-0.4.13-x86_64.AppImage](https://github.com/TANK-12/forge-releases/releases/download/v0.4.13/Forge-0.4.13-x86_64.AppImage) (322 MB): Double-click to install: Forge goes into your apps menu, with the AI tools ticked
+- [forge-get-0.4.13-linux-x64.sh](https://github.com/TANK-12/forge-releases/releases/download/v0.4.13/forge-get-0.4.13-linux-x64.sh) (12 kB): Small installer script: downloads only the apps you pick
+- [forge-0.4.13-linux-x64.tar.gz](https://github.com/TANK-12/forge-releases/releases/download/v0.4.13/forge-0.4.13-linux-x64.tar.gz) (342 MB): Full download: unpack, then run ./Forge/forge --install
 
 ## macOS 13 or newer
 

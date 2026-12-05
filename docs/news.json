@@ -3,6 +3,22 @@
  "title": "Forge news",
  "items": [
   {
+   "id": "new-app-room-planner",
+   "title": "New app: Room Planner",
+   "summary": "Measure your rooms and find a place for everything: start from a phone video of a room or its measurements, then move your furniture around an editable floor plan. Find it in the sidebar.",
+   "content_text": "Measure your rooms and find a place for everything: start from a phone video of a room or its measurements, then move your furniture around an editable floor plan. Find it in the sidebar.",
+   "date_published": "2026-12-06T00:00:00Z",
+   "url": "forge:app/room-planner"
+  },
+  {
+   "id": "new-app-flight-planner",
+   "title": "New app: Flight Planner",
+   "summary": "Find flights and keep your whole trip together in one place. Find it in the sidebar.",
+   "content_text": "Find flights and keep your whole trip together in one place. Find it in the sidebar.",
+   "date_published": "2026-12-06T00:00:00Z",
+   "url": "forge:app/flight-planner"
+  },
+  {
    "id": "new-app-pack-exact-photos-0.4.10",
    "title": "New app: Pack \u2014 exact photo compression and encrypted vaults",
    "summary": "Pack restores the exact original file byte for byte (verified by SHA-256) while shrinking real photos: about a third smaller than a ZIP on Linux with the JPEG XL tools, and JPEGs about 16% smaller on Windows (PNGs there follow in an update), alongside fast-unpack .fpack archives and Argon2id encrypted .fvlt vaults. Open Pack to run the live photo compression demo.",
