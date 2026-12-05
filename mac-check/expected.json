@@ -1,7 +1,7 @@
 {
   "macos-arm64": {
     "new": {
-      "tag": "mac-check-0.4.13",
+      "tag": "v0.4.13",
       "asset": "forge-0.4.13-macos-arm64.tar.gz",
       "sha256": "01880f6ac6bc9bc890642bd90ea5648c838a51291a9c84f20a91cb00f0c7953f",
       "version": "0.4.13"
@@ -15,7 +15,7 @@
   },
   "macos-x64": {
     "new": {
-      "tag": "mac-check-0.4.13",
+      "tag": "v0.4.13",
       "asset": "forge-0.4.13-macos-x64.tar.gz",
       "sha256": "7bb514d25e652bcecc998a224de6bab352da0b6f21668fa4046af8541f5daa7e",
       "version": "0.4.13"
