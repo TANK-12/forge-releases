@@ -33,6 +33,12 @@ This repository holds only built files: the installers (release v0.4.10) and the
 
 Apple silicon needs macOS 13 or newer; Intel needs macOS 14 or newer. The Mac downloads are checked on GitHub Mac machines (macOS 15 and 26, Apple silicon and Intel): installing, every app starting, and a new version keeping settings and saves. The first-open fix awaits confirmation on the affected Mac. macOS 13 and 14 have not been checked, and they are not signed by Apple.
 
+Install with Homebrew (if a downloaded Forge.app is already in Applications, quit Forge and move that Forge.app out first):
+
+```sh
+brew install --cask tank-12/forge/forge
+```
+
 - [forge-0.4.12-macos-arm64.tar.gz](https://github.com/TANK-12/forge-releases/releases/download/v0.4.12/forge-0.4.12-macos-arm64.tar.gz) (308 MB): For Apple silicon Macs (M1 and newer): unpack, then drag Forge.app into Applications
 - [forge-0.4.12-macos-x64.tar.gz](https://github.com/TANK-12/forge-releases/releases/download/v0.4.12/forge-0.4.12-macos-x64.tar.gz) (289 MB): For Intel Macs: unpack, then drag Forge.app into Applications
 
@@ -60,6 +66,6 @@ wget -qO- https://openzenith.app/install.sh | sh
 
 ## Updates
 
-Forge looks for updates only when you press Look for updates in Settings, Updates; it never looks at the update list by itself. From there (or right-click an app) it updates one app or all of Forge: it shows what will change before anything does, downloads only what changed and puts the old files back if anything fails. It keeps the last few versions, so Go back undoes an update in one click. Your settings and saves are kept apart from the program and are never touched by an update. A Mac does not update Forge by itself: download the new version from this page and replace Forge.app in Applications. Your settings and saves are kept apart from the app, in your Library folder, and stay as they are.
+Forge looks for updates only when you press Look for updates in Settings, Updates; it never looks at the update list by itself. From there (or right-click an app) it updates one app or all of Forge: it shows what will change before anything does, downloads only what changed and puts the old files back if anything fails. It keeps the last few versions, so Go back undoes an update in one click. Your settings and saves are kept apart from the program and are never touched by an update. With Homebrew, update with brew upgrade --cask tank-12/forge/forge. A Mac does not update Forge by itself: otherwise download the new version from this page and replace Forge.app in Applications. Your settings and saves are kept apart from the app, in your Library folder, and stay as they are.
 
 If an app turns out to be unsafe or broken, the signed update list can mark it withdrawn. The next time you check for updates, Forge stops that app, takes out its program files and tells you why. Your own files and saves in it are never touched, and a Forge that never checks for updates is never changed.
