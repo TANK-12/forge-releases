@@ -926,14 +926,46 @@ def update_path(old: Path, new: Path, version: str) -> None:
     quit_app("new app", graded=True)
 
 
-def newest_release_for(target: str) -> tuple[str, str]:
-    """(newest Forge version with a file for target, newest Forge version at
-    all) on the public releases repo, read here independently of Forge."""
+# Forge's own release-tag rule and order (shared/forge_update.py), copied so
+# this check judges releases exactly as the app does.
+FORGE_TAG = re.compile(r"^v(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)$")
+
+
+def release_key(version: str) -> tuple:
+    """1.2.3 < 1.2.10 < 1.3; a pre-release comes before its release."""
+    text = version.strip().lower().lstrip("v").split("+", 1)[0]
+    found = re.match(r"(\d+(?:\.\d+)*)[-._]?(.*)", text)
+    head, pre = (found.group(1), found.group(2)) if found else ("0", text)
+    numbers = [int(part) for part in head.split(".")]
+    while len(numbers) > 1 and numbers[-1] == 0:
+        numbers.pop()
+    return (tuple(numbers), 0 if pre else 1, pre)
+
+
+def github_api(path: str) -> tuple[int, str]:
     status, text, _ = http(
-        "https://api.github.com/repos/TANK-12/forge-releases/releases?per_page=100",
+        f"https://api.github.com/{path}",
         headers={"Accept": "application/vnd.github+json", "User-Agent": "mac-check"},
         timeout=30,
     )
+    return status, text
+
+
+def github_calls_left() -> int:
+    """Unauthenticated GitHub API calls left for this runner's address (the
+    rate_limit read itself is free); -1 when unknown."""
+    status, text = github_api("rate_limit")
+    try:
+        return int(json.loads(text)["resources"]["core"]["remaining"])
+    except (KeyError, TypeError, ValueError):
+        return -1 if status != 200 else 0
+
+
+def newest_release_for(target: str) -> tuple[str, str]:
+    """(newest Forge version with a file for target, newest Forge version at
+    all) among the releases Forge itself reads (the first 20), read here
+    independently of Forge."""
+    status, text = github_api("repos/TANK-12/forge-releases/releases?per_page=20")
     if status != 200:
         return "", ""
     try:
@@ -942,17 +974,17 @@ def newest_release_for(target: str) -> tuple[str, str]:
         return "", ""
     with_file, newest = "", ""
     for item in items if isinstance(items, list) else []:
-        if item.get("draft") or item.get("prerelease"):
+        if not isinstance(item, dict) or item.get("draft") or item.get("prerelease"):
             continue
-        found = re.fullmatch(r"v(\d+(?:\.\d+)+)", str(item.get("tag_name") or ""))
+        found = FORGE_TAG.match(str(item.get("tag_name") or ""))
         if not found:
             continue
         ver = found.group(1)
-        if not newest or version_tuple(ver) > version_tuple(newest):
+        if not newest or release_key(ver) > release_key(newest):
             newest = ver
         names = [str(a.get("name") or "") for a in item.get("assets") or []]
         if any(target in n for n in names) and (
-            not with_file or version_tuple(ver) > version_tuple(with_file)
+            not with_file or release_key(ver) > release_key(with_file)
         ):
             with_file = ver
     return with_file, newest
@@ -961,31 +993,38 @@ def newest_release_for(target: str) -> tuple[str, str]:
 def github_check(tok: str, version: str) -> None:
     """Settings, Updates, Check GitHub on the new copy: it names the newest
     release that has a file for this Mac, never one made for other systems
-    only (Relay task 1840; 0.4.12 said 0.4.13 was out with no Mac file)."""
+    only (Relay task 1840; 0.4.12 said 0.4.13 was out with no Mac file).
+    Only GitHub's own rate limit makes a miss information, not a failure."""
     expected, newest = newest_release_for(TARGET)
-    _, text, _ = http(
-        f"{HUB}/forge/update",
-        {"check_github": True},
-        {"X-Forge": tok},
-        timeout=60,
-    )
+    said, named, text, left = "", "", "", -1
+    for _ in range(2):
+        left = github_calls_left()
+        _, text, _ = http(
+            f"{HUB}/forge/update",
+            {"check_github": True},
+            {"X-Forge": tok},
+            timeout=60,
+        )
+        try:
+            answer = json.loads(text)
+        except ValueError:
+            answer = {}
+        said = str(answer.get("said") or "")
+        gh = answer.get("github_release") or {}
+        named = str(gh.get("version") or "") if isinstance(gh, dict) else ""
+        if "Could not reach" not in said:
+            break
+        time.sleep(5)
     (OUT / "update-github.json").write_text(text)
-    try:
-        answer = json.loads(text)
-    except ValueError:
-        answer = {}
-    said = str(answer.get("said") or "")
-    gh = answer.get("github_release") or {}
-    named = str(gh.get("version") or "") if isinstance(gh, dict) else ""
-    unreachable = not expected or "Could not reach" in said
-    newer_wanted = bool(expected) and version_tuple(expected) > version_tuple(version)
+    rate_limited = not expected or 0 <= left <= 1
+    newer_wanted = bool(expected) and release_key(expected) > release_key(version)
     verdict(
         named == expected
         and ("is out" in said if newer_wanted else "up to date" in said),
         "Check GitHub names the newest release with a file for this Mac",
         f"said={said!r}, named={named}, expected={expected},"
-        f" newest any system={newest}",
-        soft=unreachable,
+        f" newest any system={newest}, GitHub calls left={left}",
+        soft=rate_limited,
     )
 
 

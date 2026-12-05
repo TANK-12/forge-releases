@@ -9,6 +9,10 @@ on:
     branches: [mac-check]
     paths: [mac-check/check.py, mac-check/ai-setup.py, mac-check/expected.json]
   workflow_dispatch:
+    inputs:
+      only:
+        description: one runner label to check (empty = all four)
+        default: ""
 permissions:
   contents: write  # needed only to read a draft (unpublished) release
 jobs:
@@ -27,9 +31,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
+        if: inputs.only == '' || inputs.only == matrix.os
       - name: Check the download
+        if: inputs.only == '' || inputs.only == matrix.os
         run: python3 mac-check/check.py ${{ matrix.target }}
       - name: Check AI setup and Gemini sign-in
+        if: inputs.only == '' || inputs.only == matrix.os
         run: /Applications/Forge.app/Contents/Resources/forge/runtime/bin/python3 mac-check/ai-setup.py ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         if: always()

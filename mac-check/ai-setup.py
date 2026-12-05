@@ -139,6 +139,19 @@ class Browser:
         self.profile.cleanup()
 
 
+def why_not_started(tok: str, name: str, port: int) -> None:
+    """What the hub says about an app that never answered, and who holds
+    its port, kept beside the logs for the next look."""
+    _, status, _ = mac.http(f"{mac.HUB}/hub/status.js?t={tok}")
+    held = mac.run(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN"], timeout=20)
+    url = mac.app_url(tok, name)
+    probe = mac.http(url + "/api/guide", timeout=10) if url else (0, "", "")
+    (mac.OUT / f"ai-{name}-not-started.txt").write_text(
+        f"app url: {url!r}\nprobe: {probe[0]} {probe[1][:500]}\n\n"
+        f"lsof :{port}\n{held.stdout}{held.stderr}\n\nstatus.js\n{status[:20000]}\n"
+    )
+
+
 def main() -> int:
     mac.stop_all()
     if not mac.verdict(mac.open_app("AI setup"), "AI setup native Forge starts"):
@@ -148,6 +161,7 @@ def main() -> int:
         token = mac.token()
         guide = mac.started(token, "guide", "/api/guide")
         if not mac.verdict(bool(guide), "Setup guide backend starts on Mac"):
+            why_not_started(token, "guide", 8423)
             return 1
         status, text, _ = mac.http(guide + "/api/guide")
         steps = {step["id"] for step in json.loads(text).get("steps", [])}
@@ -246,6 +260,8 @@ def main() -> int:
         if browser is not None:
             browser.close()
         mac.quit_app("AI setup", graded=True)
+        for log in (Path.home() / "Library/Logs/Forge").glob("*.log"):
+            shutil.copy(log, mac.OUT / f"ai-user-{log.name}")
     return (
         1
         if any(
