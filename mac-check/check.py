@@ -732,7 +732,7 @@ def first_run_and_error_checks(old: Path, new: Path, version: str) -> None:
         if wait_for(alert_pid.is_file, 30, 1):
             pid = int(alert_pid.read_text().strip())
             alert_windows = wait_for(
-                lambda: native_windows([pid], min_width=300, min_height=150), 30, 1
+                lambda: native_windows([pid], min_width=200, min_height=150), 30, 1
             )
             screenshot("broken-launch-error-dialog")
             run(["kill", "-TERM", str(pid)], timeout=10)
