@@ -1,0 +1,29 @@
+name: Homebrew check
+on:
+  push:
+    branches: [mac-check]
+    paths: [mac-check/brew-check.py, .github/workflows/brew-check.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: macos-arm64 }
+          - { os: macos-26, target: macos-arm64 }
+          - { os: macos-15-intel, target: macos-x64 }
+          - { os: macos-26-intel, target: macos-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install, upgrade, open and uninstall the public cask
+        run: python3 mac-check/brew-check.py ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: homebrew-${{ matrix.os }}
+          path: out
