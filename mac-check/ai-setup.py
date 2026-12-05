@@ -26,14 +26,13 @@ class Browser:
     def __init__(self, url: str) -> None:
         chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
         last_error: Exception | None = None
-        for _ in range(2):
+        for _ in range(3):
             try:
                 self._open_once(chrome, url)
                 return
-            except (
-                Exception
-            ) as exc:  # noqa: BLE001  # retry disposable Chrome startup once
+            except Exception as exc:  # noqa: BLE001  # retry disposable Chrome startup
                 last_error = exc
+                mac.note("INFO", "headless Chrome restarted", str(exc))
                 self.close()
         assert last_error is not None
         raise last_error
@@ -96,14 +95,37 @@ class Browser:
         self.socket = connect(page["webSocketDebuggerUrl"], open_timeout=30)
         self.number = 0
         self.call("Page.enable")
+        # On the Intel macOS 15 runner Chrome's page sometimes never fetches
+        # its URL (the guide's log shows no page request) and every later
+        # call hangs: a page that has not loaded in 45 s gets a new Chrome.
+        if not mac.wait_for(lambda: self.loaded(url), 45, 1):
+            raise RuntimeError("Headless Chrome never loaded the guide page")
 
-    def call(self, method: str, params: dict | None = None) -> dict:
+    def loaded(self, url: str) -> bool:
+        try:
+            result = self.call(
+                "Runtime.evaluate",
+                {
+                    "expression": "document.readyState + ' ' + location.href",
+                    "returnByValue": True,
+                },
+                timeout=10,
+            )
+        except (TimeoutError, RuntimeError, OSError):
+            return False
+        value = str((result.get("result") or {}).get("value") or "")
+        state, _, href = value.partition(" ")
+        return state == "complete" and href.startswith(url.split("#", 1)[0])
+
+    def call(
+        self, method: str, params: dict | None = None, timeout: float = 360
+    ) -> dict:
         self.number += 1
         self.socket.send(
             json.dumps({"id": self.number, "method": method, "params": params or {}})
         )
         while True:
-            message = json.loads(self.socket.recv(timeout=360))
+            message = json.loads(self.socket.recv(timeout=timeout))
             if message.get("id") == self.number:
                 if message.get("error"):
                     raise RuntimeError(str(message["error"]))
