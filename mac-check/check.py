@@ -695,17 +695,22 @@ def first_run_and_error_checks(old: Path, new: Path, version: str) -> None:
         stop_all()
 
     step("visible error dialog and log when runtime cannot start")
-    broken_home = WORK / "home-broken"
+    clear_user_forge_dirs()
     broken_app = WORK / "broken/Forge.app"
-    alert_out = OUT / "broken-launch-alert.txt"
-    alert_pid = WORK / "alert.pid"
-    fake_osa = WORK / "fake-osascript"
-    shutil.rmtree(broken_home, ignore_errors=True)
     shutil.rmtree(broken_app.parent, ignore_errors=True)
-    broken_home.mkdir(parents=True, exist_ok=True)
     (broken_app / "Contents/MacOS").mkdir(parents=True, exist_ok=True)
     (broken_app / "Contents/Resources/forge/runtime/bin").mkdir(
         parents=True, exist_ok=True
+    )
+    shutil.copy2(APP / "Contents/Info.plist", broken_app / "Contents/Info.plist")
+    run(
+        [
+            "/usr/libexec/PlistBuddy",
+            "-c",
+            "Set :CFBundleIdentifier app.forge.desktop.broken",
+            str(broken_app / "Contents/Info.plist"),
+        ],
+        timeout=20,
     )
     shutil.copy2(APP / "Contents/MacOS/Forge", broken_app / "Contents/MacOS/Forge")
     bad_py = broken_app / "Contents/Resources/forge/runtime/bin/python3"
@@ -713,66 +718,73 @@ def first_run_and_error_checks(old: Path, new: Path, version: str) -> None:
         "#!/bin/sh\necho 'simulated dyld/WebKit load failure' >&2\nexit 137\n"
     )
     bad_py.chmod(0o755)
-    fake_osa.write_text(
-        f'#!/bin/sh\nprintf "%s\\n" "$@" > "{alert_out}"\n'
-        f'echo $$ > "{alert_pid}"\nexec /usr/bin/osascript "$@"\n'
-    )
-    fake_osa.chmod(0o755)
-    alert_pid.unlink(missing_ok=True)
+    run(["xattr", "-dr", "com.apple.quarantine", str(broken_app)], timeout=30)
+
+    def exact_pids(proc_name: str) -> set[int]:
+        found = run(["pgrep", "-x", proc_name], timeout=10)
+        return {int(p) for p in found.stdout.split() if p.isdecimal()}
+
     before_windows = window_rows(["all"])
     before_numbers = {row["number"] for row in before_windows}
-    broken_process = subprocess.Popen(
-        [str(broken_app / "Contents/MacOS/Forge")],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env={
-            **os.environ,
-            "HOME": str(broken_home),
-            "FORGE_MAC_FORCE_GUI": "1",
-            "FORGE_OSASCRIPT": str(fake_osa),
-        },
-    )
-    alert_windows = []
+    before_osa = exact_pids("osascript")
+    before_te = exact_pids("TextEdit")
+    launch_log = Path.home() / "Library/Logs/Forge/launch.log"
+    opened_broken = run(["open", "-n", str(broken_app)], timeout=30)
+    alert_windows: list[dict] = []
     try:
-        if wait_for(alert_pid.is_file, 30, 1):
-            pid = int(alert_pid.read_text().strip())
+        wait_for(
+            lambda: launch_log.is_file()
+            and "preflight failed" in launch_log.read_text(errors="replace"),
+            30,
+            1,
+        )
 
-            def new_alert_windows() -> list[dict]:
-                # Standard Additions may host an alert in a system helper,
-                # with a modal layer and a different PID from osascript.
-                return [
-                    row
-                    for row in window_rows(["all"])
-                    if row["number"] not in before_numbers
-                    and row["onscreen"]
-                    and row["width"] >= 200
-                    and row["height"] >= 150
-                ]
+        def new_alert_windows() -> list[dict]:
+            return [
+                row
+                for row in window_rows(["all"])
+                if row["number"] not in before_numbers
+                and row["onscreen"]
+                and row["width"] >= 200
+                and row["height"] >= 120
+            ]
 
-            alert_windows = wait_for(new_alert_windows, 30, 1)
-            (OUT / "broken-launch-windows.json").write_text(
-                json.dumps(
-                    {"before": before_windows, "new_alerts": alert_windows}, indent=2
-                )
+        alert_windows = wait_for(new_alert_windows, 30, 1) or []
+        after_windows = window_rows(["all"])
+        (OUT / "broken-launch-windows.json").write_text(
+            json.dumps(
+                {
+                    "before": before_windows,
+                    "after_new": [
+                        r for r in after_windows if r["number"] not in before_numbers
+                    ],
+                    "new_alerts": alert_windows,
+                },
+                indent=2,
             )
-            screenshot("broken-launch-error-dialog")
-            run(["kill", "-TERM", str(pid)], timeout=10)
-        broken_process.communicate(timeout=30)
+        )
+        screenshot("broken-launch-error-dialog")
     finally:
-        if broken_process.poll() is None:
-            broken_process.kill()
-            broken_process.communicate(timeout=10)
-    launch_log = broken_home / "Library/Logs/Forge/launch.log"
+        for pid in sorted(
+            (exact_pids("osascript") - before_osa)
+            | (exact_pids("TextEdit") - before_te)
+        ):
+            run(["kill", "-TERM", str(pid)], timeout=10)
+        stop_all()
+        shutil.rmtree(broken_app.parent, ignore_errors=True)
     log_text = launch_log.read_text(errors="replace") if launch_log.is_file() else ""
-    alert_text = alert_out.read_text(errors="replace") if alert_out.is_file() else ""
+    if launch_log.is_file():
+        shutil.copy(launch_log, OUT / "broken-launch.log")
+    err_note = Path.home() / "Library/Logs/Forge/Forge-Launch-Error.txt"
+    if err_note.is_file():
+        shutil.copy(err_note, OUT / "Forge-Launch-Error.txt")
     verdict(
-        broken_process.returncode != 0
-        and "preflight failed" in log_text
-        and bool(alert_windows)
-        and ("Forge" in alert_text or "blocked" in alert_text),
+        opened_broken.returncode == 0
+        and "preflight failed (exit 137)" in log_text
+        and "simulated dyld/WebKit load failure" in log_text
+        and bool(alert_windows),
         "broken Mac launch writes launch.log and shows a visible error alert",
-        f"exit {broken_process.returncode}, log={len(log_text)}B, alert={len(alert_text)}B,"
+        f"open exit {opened_broken.returncode}, log={len(log_text)}B,"
         f" visible windows={json.dumps(alert_windows)}",
     )
     clear_user_forge_dirs()

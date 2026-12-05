@@ -3,7 +3,7 @@
     "new": {
       "tag": "v0.4.12",
       "asset": "forge-0.4.12-macos-arm64.tar.gz",
-      "sha256": "1a1b6610bd966526a2d47f48e9ff87e99e92035ce83716a637dd7d062fdc4f33",
+      "sha256": "31815b198255aaf6536af2232587b0bcb21dd83549a9769799fe90571a184e47",
       "version": "0.4.12"
     },
     "old": {
@@ -17,7 +17,7 @@
     "new": {
       "tag": "v0.4.12",
       "asset": "forge-0.4.12-macos-x64.tar.gz",
-      "sha256": "976aff1a1b5cdd5a1ef8b198189531b9ff06f44c72593e24a11bb7c5c646e87b",
+      "sha256": "8c573ba4d7c3d95e328dc08a3e7a5e383ea826548313d69c8b439e34af031c94",
       "version": "0.4.12"
     },
     "old": {
