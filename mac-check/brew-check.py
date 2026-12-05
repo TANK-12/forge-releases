@@ -51,6 +51,7 @@ def installed_version() -> str:
 def main() -> int:
     check.OUT.mkdir(parents=True, exist_ok=True)
     plan = json.loads((check.HERE / "expected.json").read_text())[check.TARGET]
+    brew("--version")  # which cask flight form this Homebrew takes, in homebrew.log
     if not brew("tap", "tank-12/forge"):
         return 1
     tap = check.run(
