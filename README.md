@@ -39,8 +39,8 @@ Install with Homebrew (if a downloaded Forge.app is already in Applications, qui
 brew install --cask tank-12/forge/forge
 ```
 
-- [forge-0.4.12-macos-arm64.tar.gz](https://github.com/TANK-12/forge-releases/releases/download/v0.4.12/forge-0.4.12-macos-arm64.tar.gz) (308 MB): For Apple silicon Macs (M1 and newer): unpack, then drag Forge.app into Applications
-- [forge-0.4.12-macos-x64.tar.gz](https://github.com/TANK-12/forge-releases/releases/download/v0.4.12/forge-0.4.12-macos-x64.tar.gz) (289 MB): For Intel Macs: unpack, then drag Forge.app into Applications
+- [forge-0.4.13-macos-arm64.tar.gz](https://github.com/TANK-12/forge-releases/releases/download/v0.4.13/forge-0.4.13-macos-arm64.tar.gz) (308 MB): For Apple silicon Macs (M1 and newer): unpack, then drag Forge.app into Applications
+- [forge-0.4.13-macos-x64.tar.gz](https://github.com/TANK-12/forge-releases/releases/download/v0.4.13/forge-0.4.13-macos-x64.tar.gz) (289 MB): For Intel Macs: unpack, then drag Forge.app into Applications
 
 ## Android 8.0 or newer
 
