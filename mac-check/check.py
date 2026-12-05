@@ -146,14 +146,31 @@ def app_url(tok: str, name: str) -> str:
         return ""
 
 
+STARTS: list[str] = []  # the bridge's answers to the last started() call
+
+
+def hub_settled() -> bool:
+    """The hub page is served (not the welcome page): Forge answers ping a
+    moment before begin() has read where.json and started its apps."""
+    return http(HUB + "/hub/index.html")[2].endswith("/hub/index.html")
+
+
 def started(tok: str, name: str, probe: str) -> str:
     """Start one app through the hub's bridge (as its tile does) and wait
-    until its API answers; its base URL, or "" when it never did."""
-    bridge(tok, {"start": name})
-    url = wait_for(lambda: app_url(tok, name), 30)
-    if not url:
-        return ""
-    return url if wait_for(lambda: http(url + probe)[0] == 200, 240, 3) else ""
+    until its API answers; its base URL, or "" when it never did. A start
+    asked while Forge is still starting can be lost, so the ask is repeated
+    (with a fresh token) every 30 s; the answers are kept in STARTS."""
+    STARTS.clear()
+    wait_for(hub_settled, 30, 1)
+    url = ""
+    end = time.monotonic() + 270
+    while time.monotonic() < end:
+        status, text = bridge(token() or tok, {"start": name})
+        STARTS.append(f"{status} {one_line(text, 120)}")
+        url = url or wait_for(lambda: app_url(tok, name), 30)
+        if url and wait_for(lambda u=url: http(u + probe)[0] == 200, 30, 3):
+            return url
+    return ""
 
 
 # -- processes and windows ---------------------------------------------------

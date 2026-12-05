@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -165,12 +166,18 @@ def why_not_started(tok: str, name: str, port: int) -> None:
     """What the hub says about an app that never answered, and who holds
     its port, kept beside the logs for the next look."""
     _, status, _ = mac.http(f"{mac.HUB}/hub/status.js?t={tok}")
+    found = re.search(r"window\.FORGE_STATUS = (.*?);\n", status)
+    try:
+        entry = json.loads(found.group(1)).get(name) if found else None
+    except ValueError:
+        entry = None
     held = mac.run(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN"], timeout=20)
     url = mac.app_url(tok, name)
     probe = mac.http(url + "/api/guide", timeout=10) if url else (0, "", "")
     (mac.OUT / f"ai-{name}-not-started.txt").write_text(
-        f"app url: {url!r}\nprobe: {probe[0]} {probe[1][:500]}\n\n"
-        f"lsof :{port}\n{held.stdout}{held.stderr}\n\nstatus.js\n{status[:20000]}\n"
+        f"bridge answers: {mac.STARTS}\napp url: {url!r}\n"
+        f"probe: {probe[0]} {probe[1][:500]}\n\nlsof :{port}\n{held.stdout}"
+        f"{held.stderr}\n\nstatus of {name}:\n{json.dumps(entry, indent=1)}\n"
     )
 
 
