@@ -7,6 +7,7 @@ name: Mac check
 on:
   push:
     branches: [mac-check]
+    paths: [mac-check/check.py, mac-check/ai-setup.py, mac-check/expected.json]
   workflow_dispatch:
 permissions:
   contents: write  # needed only to read a draft (unpublished) release

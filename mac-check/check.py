@@ -188,16 +188,18 @@ def close_gatekeeper_alerts() -> None:
 WINDOWS = r"""
 import json, sys
 import AppKit, Quartz
-pids = {int(p) for p in sys.argv[1:]}
+pids = {int(p) for p in sys.argv[1:] if p != "all"}
 scr = AppKit.NSScreen.mainScreen()
 sw = int(scr.frame().size.width) if scr else 0
 rows = []
 for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, 0) or []:
-    if int(w.get("kCGWindowOwnerPID", -1)) not in pids:
+    if pids and int(w.get("kCGWindowOwnerPID", -1)) not in pids:
         continue
     b = w.get("kCGWindowBounds") or {}
     rows.append({
         "owner": str(w.get("kCGWindowOwnerName", "")),
+        "number": int(w.get("kCGWindowNumber", -1)),
+        "name": str(w.get("kCGWindowName", "")),
         "pid": int(w.get("kCGWindowOwnerPID", -1)),
         "layer": int(w.get("kCGWindowLayer", 0)),
         "onscreen": bool(w.get("kCGWindowIsOnscreen", False)),
@@ -211,28 +213,29 @@ print(json.dumps(rows))
 """
 
 
-def native_windows(
-    pids: list[int] | None = None, min_width: int = 400, min_height: int = 300
-) -> list[dict]:
-    """On-screen, normal-layer windows owned by Forge's processes, read from
-    the window server with the app's own Python (pyobjc's Quartz ships for
-    pywebview)."""
+def window_rows(process_ids: list[str]) -> list[dict]:
+    """Quartz window metadata; ['all'] also includes system dialog helpers."""
     python = APP / "Contents/Resources/forge/runtime/bin/python3"
-    process_ids = [str(p) for p in (forge_pids() if pids is None else pids)]
-    if not process_ids:
-        return []
     done = run([str(python), "-I", "-c", WINDOWS, *process_ids], timeout=60)
     try:
         rows = json.loads(done.stdout or "[]")
     except ValueError:
         return []
+    return rows
+
+
+def native_windows() -> list[dict]:
+    """On-screen normal-layer app windows, owned by Forge's own processes."""
+    process_ids = [str(pid) for pid in forge_pids()]
+    if not process_ids:
+        return []
     return [
         r
-        for r in rows
+        for r in window_rows(process_ids)
         if r["onscreen"]
         and r["layer"] == 0
-        and r["width"] >= min_width
-        and r["height"] >= min_height
+        and r["width"] >= 400
+        and r["height"] >= 300
     ]
 
 
@@ -715,6 +718,9 @@ def first_run_and_error_checks(old: Path, new: Path, version: str) -> None:
         f'echo $$ > "{alert_pid}"\nexec /usr/bin/osascript "$@"\n'
     )
     fake_osa.chmod(0o755)
+    alert_pid.unlink(missing_ok=True)
+    before_windows = window_rows(["all"])
+    before_numbers = {row["number"] for row in before_windows}
     broken_process = subprocess.Popen(
         [str(broken_app / "Contents/MacOS/Forge")],
         stdout=subprocess.PIPE,
@@ -731,8 +737,24 @@ def first_run_and_error_checks(old: Path, new: Path, version: str) -> None:
     try:
         if wait_for(alert_pid.is_file, 30, 1):
             pid = int(alert_pid.read_text().strip())
-            alert_windows = wait_for(
-                lambda: native_windows([pid], min_width=200, min_height=150), 30, 1
+
+            def new_alert_windows() -> list[dict]:
+                # Standard Additions may host an alert in a system helper,
+                # with a modal layer and a different PID from osascript.
+                return [
+                    row
+                    for row in window_rows(["all"])
+                    if row["number"] not in before_numbers
+                    and row["onscreen"]
+                    and row["width"] >= 200
+                    and row["height"] >= 150
+                ]
+
+            alert_windows = wait_for(new_alert_windows, 30, 1)
+            (OUT / "broken-launch-windows.json").write_text(
+                json.dumps(
+                    {"before": before_windows, "new_alerts": alert_windows}, indent=2
+                )
             )
             screenshot("broken-launch-error-dialog")
             run(["kill", "-TERM", str(pid)], timeout=10)
@@ -884,6 +906,13 @@ def every_app() -> None:
             stderr=subprocess.STDOUT,
             timeout=2400,
         ).returncode
+    # Petal's install smoke deliberately registers a persistent login helper.
+    # Unload that scratch home's agent before killing processes, otherwise
+    # launchd restarts it and later Forge-quit checks blame the wrong app.
+    agent = home / "Library/LaunchAgents/app.forge.petal.plist"
+    if agent.is_file():
+        unloaded = run(["launchctl", "unload", "-w", str(agent)], timeout=30)
+        note("INFO", "unload smoke-installed login helper", one_line(unloaded.stderr))
     stop_all()
     try:
         report = json.loads((OUT / "smoke.json").read_text())
