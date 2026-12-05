@@ -161,7 +161,7 @@ def started(tok: str, name: str, probe: str) -> str:
 
 def forge_pids() -> list[int]:
     done = run(["pgrep", "-f", "Forge.app/Contents"], timeout=20)
-    return [int(p) for p in done.stdout.split()]
+    return [int(p) for p in done.stdout.split() if int(p) != os.getpid()]
 
 
 def leftovers() -> str:
@@ -172,7 +172,8 @@ def stop_all() -> None:
     for sig in ("-TERM", "-KILL"):
         if not forge_pids():
             return
-        run(["pkill", sig, "-f", "Forge.app/Contents"], timeout=20)
+        for pid in forge_pids():
+            run(["kill", sig, str(pid)], timeout=20)
         wait_for(lambda: not forge_pids(), 20, 1)
 
 

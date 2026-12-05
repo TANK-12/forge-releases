@@ -1,0 +1,182 @@
+"""Exercise the shipped Mac guide, Gemini native installer and Google login link.
+
+Uses only dummy API key data. Stops at Google's sign-in link: authenticating
+an actual account and asking a paid model are outside this unattended check.
+Run with the bundled Python, which already includes websockets.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import subprocess
+import tempfile
+import urllib.request
+from pathlib import Path
+
+from websockets.sync.client import connect
+
+import check as mac
+
+
+class Browser:
+    """One disposable headless Chrome page for the real bundled guide."""
+
+    def __init__(self, url: str) -> None:
+        self.profile = tempfile.TemporaryDirectory(prefix="forge-ai-ui-")
+        chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        self.process = subprocess.Popen(
+            [
+                chrome,
+                "--headless=new",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--remote-debugging-port=0",
+                f"--user-data-dir={self.profile.name}",
+                "--window-size=1280,1000",
+                url,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        endpoint = Path(self.profile.name) / "DevToolsActivePort"
+        if not mac.wait_for(endpoint.is_file, 45, 0.2):
+            self.close()
+            raise RuntimeError("Headless Chrome did not start")
+        port = endpoint.read_text().splitlines()[0]
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/json/list", timeout=10
+        ) as response:
+            pages = json.load(response)
+        page = next(page for page in pages if page.get("type") == "page")
+        self.socket = connect(page["webSocketDebuggerUrl"], open_timeout=20)
+        self.number = 0
+        self.call("Page.enable")
+
+    def call(self, method: str, params: dict | None = None) -> dict:
+        self.number += 1
+        self.socket.send(
+            json.dumps({"id": self.number, "method": method, "params": params or {}})
+        )
+        while True:
+            message = json.loads(self.socket.recv(timeout=360))
+            if message.get("id") == self.number:
+                if message.get("error"):
+                    raise RuntimeError(str(message["error"]))
+                return message.get("result") or {}
+
+    def js(self, expression: str):
+        result = self.call(
+            "Runtime.evaluate",
+            {"expression": expression, "returnByValue": True, "awaitPromise": True},
+        )
+        if result.get("exceptionDetails"):
+            raise RuntimeError(str(result["exceptionDetails"]))
+        return (result.get("result") or {}).get("value")
+
+    def shot(self, name: str) -> None:
+        image = self.call("Page.captureScreenshot", {"format": "png"})
+        (mac.OUT / name).write_bytes(base64.b64decode(image["data"]))
+
+    def close(self) -> None:
+        if hasattr(self, "socket"):
+            self.socket.close()
+        self.process.terminate()
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait(timeout=10)
+        self.profile.cleanup()
+
+
+def main() -> int:
+    mac.stop_all()
+    if not mac.verdict(mac.open_app("AI setup"), "AI setup native Forge starts"):
+        return 1
+    token = mac.token()
+    guide = mac.started(token, "guide", "/api/guide")
+    if not mac.verdict(bool(guide), "Setup guide backend starts on Mac"):
+        return 1
+    status, text, _ = mac.http(guide + "/api/guide")
+    steps = {step["id"] for step in json.loads(text).get("steps", [])}
+    mac.verdict(
+        status == 200 and {"ai-keys", "ai-plans", "local-ai"} <= steps,
+        "Mac first-run guide offers keys, plans and local AI",
+    )
+    browser = Browser(guide + "/#step=ai-plans")
+    try:
+        tile = "[...document.querySelectorAll('.tile')].find(tile => /Google/.test(tile.querySelector('h3')?.textContent || ''))"
+        visible = mac.wait_for(lambda: browser.js(f"!!({tile})"), 30, 0.5)
+        mac.verdict(bool(visible), "Gemini plan has a visible sign-in button")
+        browser.shot("ai-plans-before.png")
+        browser.js(f"({tile}).querySelector('button').click()")
+        got = mac.wait_for(
+            lambda: browser.js(
+                f"({tile})?.querySelector('a[href^=\"https://accounts.google.com/\"]')?.getAttribute('href') || ''"
+            ),
+            300,
+            1,
+        )
+        mac.verdict(
+            bool(got),
+            "Gemini installs and reaches Google's real sign-in link",
+            "Google link shown, without using any account or paid model",
+        )
+        browser.shot("ai-gemini-signin.png")
+        status, _, _ = mac.http(
+            guide + "/api/ai/plan",
+            {"account": "gemini", "action": "cancel"},
+            {"X-Forge": "1"},
+        )
+        mac.verdict(status == 200, "Gemini sign-in can be cancelled")
+        executable = Path.home() / ".local/bin/agy"
+        binary = mac.run(["file", "-L", str(executable)], timeout=20)
+        expected = "arm64" if mac.TARGET == "macos-arm64" else "x86_64"
+        mac.verdict(
+            "Mach-O" in binary.stdout and expected in binary.stdout,
+            "Gemini helper is native for this Mac",
+            mac.one_line(binary.stdout),
+        )
+        browser.js("location.hash = 'step=ai-keys'")
+        ready = mac.wait_for(
+            lambda: browser.js("!!document.querySelector('#key-text')"), 30, 0.5
+        )
+        mac.verdict(bool(ready), "Gemini API key setup is visible on Mac")
+        browser.shot("ai-key-before.png")
+        fake_key = "AIza" + "0" * 35
+        browser.js(
+            "document.querySelector('#key-service').value = 'gemini'; document.querySelector('#key-service').dispatchEvent(new Event('change')); document.querySelector('#key-text').value = "
+            + json.dumps(fake_key)
+            + "; document.querySelector('form.key input[required][type=checkbox]').checked = true; document.querySelector('form.key').requestSubmit();"
+        )
+        saved = mac.wait_for(
+            lambda: browser.js(
+                "[...document.querySelectorAll('.tile.ok')].some(tile => /Key .*locked on this computer/.test(tile.textContent))"
+            ),
+            30,
+            0.5,
+        )
+        mac.verdict(
+            bool(saved),
+            "Gemini API key saves through the real Mac guide",
+            "Dummy test value only; no request sent to Google",
+        )
+        body = browser.js("document.body.innerText") or ""
+        mac.verdict(fake_key not in body, "Saved API key is not echoed in the guide")
+        browser.shot("ai-key-saved.png")
+    finally:
+        browser.close()
+        mac.quit_app("AI setup", graded=True)
+    return (
+        1
+        if any(
+            line.startswith("FAIL")
+            for line in (mac.OUT / "results.txt").read_text().splitlines()
+        )
+        else 0
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
