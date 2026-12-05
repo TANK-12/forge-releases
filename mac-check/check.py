@@ -177,6 +177,14 @@ def stop_all() -> None:
         wait_for(lambda: not forge_pids(), 20, 1)
 
 
+def close_gatekeeper_alerts() -> None:
+    """Close the runner's leftover Gatekeeper prompts by their exact PIDs."""
+    found = run(["pgrep", "-x", "CoreServicesUIAgent"], timeout=10)
+    for pid in found.stdout.split():
+        if pid.isdecimal():
+            run(["kill", "-TERM", pid], timeout=10)
+
+
 WINDOWS = r"""
 import json, sys
 import AppKit, Quartz
@@ -203,15 +211,17 @@ print(json.dumps(rows))
 """
 
 
-def native_windows() -> list[dict]:
+def native_windows(
+    pids: list[int] | None = None, min_width: int = 400, min_height: int = 300
+) -> list[dict]:
     """On-screen, normal-layer windows owned by Forge's processes, read from
     the window server with the app's own Python (pyobjc's Quartz ships for
     pywebview)."""
     python = APP / "Contents/Resources/forge/runtime/bin/python3"
-    pids = [str(p) for p in forge_pids()]
-    if not pids:
+    process_ids = [str(p) for p in (forge_pids() if pids is None else pids)]
+    if not process_ids:
         return []
-    done = run([str(python), "-I", "-c", WINDOWS, *pids], timeout=60)
+    done = run([str(python), "-I", "-c", WINDOWS, *process_ids], timeout=60)
     try:
         rows = json.loads(done.stdout or "[]")
     except ValueError:
@@ -221,8 +231,8 @@ def native_windows() -> list[dict]:
         for r in rows
         if r["onscreen"]
         and r["layer"] == 0
-        and r["width"] >= 400
-        and r["height"] >= 300
+        and r["width"] >= min_width
+        and r["height"] >= min_height
     ]
 
 
@@ -566,7 +576,7 @@ def first_run_and_error_checks(old: Path, new: Path, version: str) -> None:
         f"inner quarantine before={had_q_old}, windows={json.dumps(old_win or [])}",
     )
     stop_all()
-    run(["killall", "CoreServicesUIAgent"], timeout=10)
+    close_gatekeeper_alerts()
 
     step("fresh Mac first-run window & partial-quarantine self-heal on new app")
     clear_user_forge_dirs()
@@ -685,6 +695,7 @@ def first_run_and_error_checks(old: Path, new: Path, version: str) -> None:
     broken_home = WORK / "home-broken"
     broken_app = WORK / "broken/Forge.app"
     alert_out = OUT / "broken-launch-alert.txt"
+    alert_pid = WORK / "alert.pid"
     fake_osa = WORK / "fake-osascript"
     shutil.rmtree(broken_home, ignore_errors=True)
     shutil.rmtree(broken_app.parent, ignore_errors=True)
@@ -699,11 +710,16 @@ def first_run_and_error_checks(old: Path, new: Path, version: str) -> None:
         "#!/bin/sh\necho 'simulated dyld/WebKit load failure' >&2\nexit 137\n"
     )
     bad_py.chmod(0o755)
-    fake_osa.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{alert_out}"\necho OK\n')
+    fake_osa.write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$@" > "{alert_out}"\n'
+        f'echo $$ > "{alert_pid}"\nexec /usr/bin/osascript "$@"\n'
+    )
     fake_osa.chmod(0o755)
-    broken_run = run(
+    broken_process = subprocess.Popen(
         [str(broken_app / "Contents/MacOS/Forge")],
-        timeout=30,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
         env={
             **os.environ,
             "HOME": str(broken_home),
@@ -711,15 +727,31 @@ def first_run_and_error_checks(old: Path, new: Path, version: str) -> None:
             "FORGE_OSASCRIPT": str(fake_osa),
         },
     )
+    alert_windows = []
+    try:
+        if wait_for(alert_pid.is_file, 30, 1):
+            pid = int(alert_pid.read_text().strip())
+            alert_windows = wait_for(
+                lambda: native_windows([pid], min_width=300, min_height=150), 30, 1
+            )
+            screenshot("broken-launch-error-dialog")
+            run(["kill", "-TERM", str(pid)], timeout=10)
+        broken_process.communicate(timeout=30)
+    finally:
+        if broken_process.poll() is None:
+            broken_process.kill()
+            broken_process.communicate(timeout=10)
     launch_log = broken_home / "Library/Logs/Forge/launch.log"
     log_text = launch_log.read_text(errors="replace") if launch_log.is_file() else ""
     alert_text = alert_out.read_text(errors="replace") if alert_out.is_file() else ""
     verdict(
-        broken_run.returncode != 0
+        broken_process.returncode != 0
         and "preflight failed" in log_text
+        and bool(alert_windows)
         and ("Forge" in alert_text or "blocked" in alert_text),
         "broken Mac launch writes launch.log and shows a visible error alert",
-        f"exit {broken_run.returncode}, log={len(log_text)}B, alert={len(alert_text)}B",
+        f"exit {broken_process.returncode}, log={len(log_text)}B, alert={len(alert_text)}B,"
+        f" visible windows={json.dumps(alert_windows)}",
     )
     clear_user_forge_dirs()
 
@@ -979,7 +1011,7 @@ def quarantined_open(app: Path) -> None:
         + " (quarantined-open.png)",
     )
     stop_all()
-    run(["pkill", "-f", "CoreServicesUIAgent"], timeout=10)
+    close_gatekeeper_alerts()
 
 
 ENTITLEMENTS = """<?xml version="1.0" encoding="UTF-8"?>
