@@ -159,6 +159,15 @@ def main() -> int:
         tile = "[...document.querySelectorAll('.tile')].find(tile => /Google/.test(tile.querySelector('h3')?.textContent || ''))"
         visible = mac.wait_for(lambda: browser.js(f"!!({tile})"), 30, 0.5)
         mac.verdict(bool(visible), "Gemini plan has a visible sign-in button")
+        # a fresh Mac has no Claude sign-in, so its card must offer one
+        # (Relay task 1826: it said "Signed in" and hid the button)
+        claude = "[...document.querySelectorAll('.tile')].find(tile => (tile.querySelector('h3')?.textContent || '').trim() === 'Claude')"
+        offer = browser.js(
+            f"(t => !!t && /Not signed in/.test(t.textContent) && [...t.querySelectorAll('button')].some(b => b.textContent.trim() === 'Sign in'))({claude})"
+        )
+        mac.verdict(
+            bool(offer), "Fresh Mac: Claude plan says not signed in and offers Sign in"
+        )
         browser.shot("ai-plans-before.png")
         browser.js(f"({tile}).querySelector('button').click()")
 
