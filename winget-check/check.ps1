@@ -30,12 +30,28 @@ function Shot($name) {
   $g.Dispose(); $bmp.Dispose()
   Note "INFO screenshot $name.png ($($b.Width)x$($b.Height))"
 }
-function RunWinget($name, [string[]]$wargs) {
-  # winget's own output and exit code, kept per step
-  $text = & winget @wargs 2>&1 | Out-String
-  $code = $LASTEXITCODE
+function RunWinget($name, [string[]]$wargs, [int]$minutes = 12) {
+  # winget's own output and exit code, kept per step; a step that hangs is
+  # stopped after $minutes (exit 'timeout') and the logs are kept to say why
+  Note "INFO $(Get-Date -Format HH:mm:ss) winget $($wargs[0]) ($name)"
+  $stdout = Join-Path $out "$name.stdout"
+  $quoted = $wargs | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }
+  $p = Start-Process -FilePath winget -ArgumentList $quoted -NoNewWindow -PassThru -RedirectStandardOutput $stdout -RedirectStandardError "$stdout.err"
+  if ($p.WaitForExit($minutes * 60000)) { $code = $p.ExitCode } else {
+    $code = 'timeout'
+    Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, CommandLine | Format-Table -AutoSize -Wrap | Out-String -Width 400 | Set-Content (Join-Path $out "$name-processes.txt")
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+  }
+  $text = (Get-Content $stdout -Raw -ErrorAction SilentlyContinue) + (Get-Content "$stdout.err" -Raw -ErrorAction SilentlyContinue)
   Set-Content -Path (Join-Path $out "$name.txt") -Value "> winget $($wargs -join ' ')`r`n$text`r`nexit $code"
   return $code
+}
+function KeepLogs {
+  # winget's diagnostic logs and Inno Setup's own, for a step that failed
+  $diag = Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\DiagOutputDir'
+  New-Item -ItemType Directory -Force (Join-Path $out 'logs') | Out-Null
+  Get-ChildItem $diag, $env:TEMP -Filter '*.log' -ErrorAction SilentlyContinue | Copy-Item -Destination (Join-Path $out 'logs') -ErrorAction SilentlyContinue
+  Get-ChildItem $env:TEMP -Filter 'Setup Log*.txt' -ErrorAction SilentlyContinue | Copy-Item -Destination (Join-Path $out 'logs') -ErrorAction SilentlyContinue
 }
 function StartForge($name) {
   $p = Start-Process -FilePath (Join-Path $dest 'runtime\pythonw.exe') -ArgumentList @('-B', "`"$(Join-Path $dest 'forge_portable.py')`"") -WorkingDirectory $dest -PassThru
@@ -70,13 +86,13 @@ $common = @('--accept-package-agreements', '--accept-source-agreements', '--disa
 foreach ($pair in @(@($old, $oldDir), @($new, $newDir))) {
   $code = RunWinget "validate-$($pair[0])" @('validate', '--manifest', $pair[1])
   $text = Get-Content (Join-Path $out "validate-$($pair[0]).txt") -Raw
-  if ($code -eq 0) { Note "PASS winget validate $($pair[0]) ($(($text -split "`n" | Where-Object { $_ -match 'valid' }) -join ' ' ))" } else { Note "FAIL winget validate $($pair[0]) (exit $code)" }
+  if ("$code" -eq '0') { Note "PASS winget validate $($pair[0]) ($(($text -split "`n" | Where-Object { $_ -match 'valid' }) -join ' ' ))" } else { Note "FAIL winget validate $($pair[0]) (exit $code)" }
 }
 
 # 2. install the older release by manifest
 $code = RunWinget 'install-old' (@('install', '--manifest', $oldDir, '--log', (Join-Path $out 'install-old.log')) + $common)
 $e = Entry
-if ($code -eq 0 -and $e.DisplayVersion -eq $old -and (Test-Path (Join-Path $dest 'forge_portable.py'))) { Note "PASS winget install $old (exit 0, entry $($e.DisplayVersion), $dest)" } else { Note "FAIL winget install $old (exit $code, entry '$($e.DisplayVersion)')" }
+if ("$code" -eq '0' -and $e.DisplayVersion -eq $old -and (Test-Path (Join-Path $dest 'forge_portable.py'))) { Note "PASS winget install $old (exit 0, entry $($e.DisplayVersion), $dest)" } else { Note "FAIL winget install $old (exit $code, entry '$($e.DisplayVersion)')"; KeepLogs }
 $code = RunWinget 'list-old' (@('list', '--id', 'TANK-12.Forge') + @('--accept-source-agreements', '--disable-interactivity'))
 Note "INFO winget list after install: exit $code"
 
@@ -106,7 +122,7 @@ StopForge
 $sync = & (Join-Path $dest 'runtime\python.exe') -B winget-check/sync_entry.py $dest "$new.1" 2>&1 | Out-String
 $code = RunWinget 'upgrade-after-self-update' (@('upgrade', '--manifest', $newDir) + $common)
 $e = Entry
-if ($sync.Trim() -eq 'True' -and $e.DisplayVersion -eq "$new.1" -and $code -ne 0) { Note "PASS self-update keeps winget quiet (entry $($e.DisplayVersion), winget upgrade exit ${code}: $((Get-Content (Join-Path $out 'upgrade-after-self-update.txt') | Select-String -Pattern 'newer|applicable|upgrade' | Select-Object -First 1)))" } else { Note "FAIL self-update case (sync '$($sync.Trim())', entry '$($e.DisplayVersion)', winget upgrade exit $code)" }
+if ($sync.Trim() -eq 'True' -and $e.DisplayVersion -eq "$new.1" -and "$code" -ne '0' -and "$code" -ne 'timeout') { Note "PASS self-update keeps winget quiet (entry $($e.DisplayVersion), winget upgrade exit ${code}: $((Get-Content (Join-Path $out 'upgrade-after-self-update.txt') | Select-String -Pattern 'newer|applicable|upgrade' | Select-Object -First 1)))" } else { Note "FAIL self-update case (sync '$($sync.Trim())', entry '$($e.DisplayVersion)', winget upgrade exit $code)" }
 $wrong = & (Join-Path $dest 'runtime\python.exe') -B winget-check/sync_entry.py (Join-Path $env:TEMP 'elsewhere') "$new.2" 2>&1 | Out-String
 if ($wrong.Trim() -eq 'False' -and (Entry).DisplayVersion -eq "$new.1") { Note "PASS a copy elsewhere leaves the entry alone" } else { Note "FAIL copy elsewhere ('$($wrong.Trim())', entry '$((Entry).DisplayVersion)')" }
 $code = RunWinget 'list-final' (@('list', '--id', 'TANK-12.Forge') + @('--accept-source-agreements', '--disable-interactivity'))
@@ -114,11 +130,11 @@ Note "INFO winget list after self-update: exit $code"
 
 # 6. uninstall: program and entry gone, the user's settings kept
 $code = RunWinget 'uninstall' (@('uninstall', '--manifest', $newDir, '--log', (Join-Path $out 'uninstall.log')) + @('--accept-source-agreements', '--disable-interactivity'))
-if ($code -ne 0) {
+if ("$code" -ne '0') {
   $code = RunWinget 'uninstall-by-code' (@('uninstall', '--product-code', 'local.forge.Forge_is1', '--log', (Join-Path $out 'uninstall-by-code.log')) + @('--accept-source-agreements', '--disable-interactivity'))
   Note "INFO uninstall by manifest did not match; by product code: exit $code"
 }
 Start-Sleep 5
 $kept = @("$env:APPDATA\Forge", "$env:LOCALAPPDATA\Forge") | Where-Object { Test-Path $_ }
-if ($code -eq 0 -and -not (Test-Path (Join-Path $dest 'forge_portable.py')) -and -not (Entry)) { Note "PASS winget uninstall (exit 0; settings kept: $($kept -join ', '))" } else { Note "FAIL winget uninstall (exit $code, files left: $(Test-Path (Join-Path $dest 'forge_portable.py')), entry left: $([bool](Entry)))" }
-if (Select-String -Path $res -Pattern '^FAIL' -Quiet) { exit 1 }
+if ("$code" -eq '0' -and -not (Test-Path (Join-Path $dest 'forge_portable.py')) -and -not (Entry)) { Note "PASS winget uninstall (exit 0; settings kept: $($kept -join ', '))" } else { Note "FAIL winget uninstall (exit $code, files left: $(Test-Path (Join-Path $dest 'forge_portable.py')), entry left: $([bool](Entry)))" }
+if (Select-String -Path $res -Pattern '^FAIL' -Quiet) { KeepLogs; exit 1 }

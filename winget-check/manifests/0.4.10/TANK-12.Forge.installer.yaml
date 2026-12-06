@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
 PackageIdentifier: TANK-12.Forge
 PackageVersion: 0.4.10
 Platform:
@@ -8,6 +8,7 @@ InstallerType: inno
 Scope: user
 UpgradeBehavior: install
 ProductCode: local.forge.Forge_is1
+ReleaseDate: 2026-11-27
 AppsAndFeaturesEntries:
 - DisplayName: Forge
   Publisher: Forge
@@ -19,4 +20,4 @@ Installers:
   InstallerUrl: https://github.com/TANK-12/forge-releases/releases/download/v0.4.10/Forge-Setup-0.4.10.exe
   InstallerSha256: FAF3819F671A883B360AFEE54DF736DDD3A9365DF70300F94F92393A215F782F
 ManifestType: installer
-ManifestVersion: 1.12.0
+ManifestVersion: 1.10.0

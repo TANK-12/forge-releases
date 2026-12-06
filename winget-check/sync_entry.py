@@ -1,5 +1,8 @@
-"""sync_uninstall_version from Forge's forge_portable.py, as committed (Relay task 1831)."""
+"""sync_uninstall_version from Forge's forge_portable.py, copied as committed, for
+the winget check (Relay task 1831): the release under test predates it."""
+
 from __future__ import annotations
+
 import importlib
 import os
 import re
@@ -31,9 +34,10 @@ def sync_uninstall_version(root: str, version: str, reg: Any = None) -> bool:
     access = reg.KEY_QUERY_VALUE | reg.KEY_SET_VALUE
     try:
         with reg.OpenKey(reg.HKEY_CURRENT_USER, UNINSTALL_KEY, 0, access) as key:
-            place = str(reg.QueryValueEx(key, "InstallLocation")[0])
+            # Inno Setup writes the folder with a trailing backslash
+            place = str(reg.QueryValueEx(key, "InstallLocation")[0]).rstrip("\\/")
             if os.path.normcase(os.path.normpath(place)) != os.path.normcase(
-                os.path.normpath(root)
+                os.path.normpath(root.rstrip("\\/"))
             ):
                 return False
             try:

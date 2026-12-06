@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
 PackageIdentifier: TANK-12.Forge
 PackageVersion: 0.4.10
 PackageLocale: en-US
@@ -20,4 +20,4 @@ Tags:
 - tools
 ReleaseNotesUrl: https://github.com/TANK-12/forge-releases/releases/tag/v0.4.10
 ManifestType: defaultLocale
-ManifestVersion: 1.12.0
+ManifestVersion: 1.10.0
