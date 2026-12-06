@@ -1,0 +1,26 @@
+# Test-only: Forge through winget on GitHub's Windows runners (Relay task 1831).
+# Lives on the winget-check branch only; main and the download page are untouched.
+# winget-check/manifests/<version>/ hold the manifests release/packages.py wrote for
+# an older and the newest release; winget-check/versions.txt names them, old first.
+name: winget check
+on:
+  push:
+    branches: [winget-check]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install, launch, upgrade and uninstall Forge with winget
+        shell: pwsh
+        run: ./winget-check/check.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: winget-check
+          path: out
+          retention-days: 14
