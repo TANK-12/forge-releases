@@ -106,7 +106,7 @@ StopForge
 $sync = & (Join-Path $dest 'runtime\python.exe') -B winget-check/sync_entry.py $dest "$new.1" 2>&1 | Out-String
 $code = RunWinget 'upgrade-after-self-update' (@('upgrade', '--manifest', $newDir) + $common)
 $e = Entry
-if ($sync.Trim() -eq 'True' -and $e.DisplayVersion -eq "$new.1" -and $code -ne 0) { Note "PASS self-update keeps winget quiet (entry $($e.DisplayVersion), winget upgrade exit $code: $((Get-Content (Join-Path $out 'upgrade-after-self-update.txt') | Select-String -Pattern 'newer|applicable|upgrade' | Select-Object -First 1)))" } else { Note "FAIL self-update case (sync '$($sync.Trim())', entry '$($e.DisplayVersion)', winget upgrade exit $code)" }
+if ($sync.Trim() -eq 'True' -and $e.DisplayVersion -eq "$new.1" -and $code -ne 0) { Note "PASS self-update keeps winget quiet (entry $($e.DisplayVersion), winget upgrade exit ${code}: $((Get-Content (Join-Path $out 'upgrade-after-self-update.txt') | Select-String -Pattern 'newer|applicable|upgrade' | Select-Object -First 1)))" } else { Note "FAIL self-update case (sync '$($sync.Trim())', entry '$($e.DisplayVersion)', winget upgrade exit $code)" }
 $wrong = & (Join-Path $dest 'runtime\python.exe') -B winget-check/sync_entry.py (Join-Path $env:TEMP 'elsewhere') "$new.2" 2>&1 | Out-String
 if ($wrong.Trim() -eq 'False' -and (Entry).DisplayVersion -eq "$new.1") { Note "PASS a copy elsewhere leaves the entry alone" } else { Note "FAIL copy elsewhere ('$($wrong.Trim())', entry '$((Entry).DisplayVersion)')" }
 $code = RunWinget 'list-final' (@('list', '--id', 'TANK-12.Forge') + @('--accept-source-agreements', '--disable-interactivity'))
