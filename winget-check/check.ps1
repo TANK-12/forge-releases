@@ -9,7 +9,7 @@ $ProgressPreference = 'SilentlyContinue'
 $out = Join-Path $PWD 'out'
 New-Item -ItemType Directory -Force $out | Out-Null
 $res = Join-Path $out 'results.txt'
-function Note($t) { $t | Tee-Object -FilePath $res -Append }
+function Note($t) { Add-Content -Path $res -Value $t; Write-Host $t }
 $versions = @(Get-Content winget-check/versions.txt | Where-Object { $_.Trim() })
 $old, $new = $versions[0].Trim(), $versions[1].Trim()
 $oldDir = (Resolve-Path "winget-check/manifests/$old").Path
@@ -40,7 +40,7 @@ function RunWinget($name, [string[]]$wargs, [int]$minutes = 12) {
   if ($p.WaitForExit($minutes * 60000)) { $code = $p.ExitCode } else {
     $code = 'timeout'
     Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, CommandLine | Format-Table -AutoSize -Wrap | Out-String -Width 400 | Set-Content (Join-Path $out "$name-processes.txt")
-    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null
   }
   $text = (Get-Content $stdout -Raw -ErrorAction SilentlyContinue) + (Get-Content "$stdout.err" -Raw -ErrorAction SilentlyContinue)
   Set-Content -Path (Join-Path $out "$name.txt") -Value "> winget $($wargs -join ' ')`r`n$text`r`nexit $code"
@@ -72,7 +72,14 @@ function StopForge {
   Note "INFO stopped $(@($procs).Count) Forge processes"
 }
 
-# 0. winget itself
+# 0. winget itself and unattended CI policy for Forge's unsigned setup
+New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' -Force | Out-Null
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' -Name 'EnableSmartScreen' -Type DWord -Value 0 -Force
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' -Name 'SmartScreenEnabled' -Value 'Off' -Force
+New-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Attachments' -Force | Out-Null
+Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Attachments' -Name 'SaveZoneInformation' -Type DWord -Value 1 -Force
+New-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\AppHost' -Force | Out-Null
+Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\AppHost' -Name 'EnableWebContentEvaluation' -Type DWord -Value 0 -Force
 if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
   Install-PackageProvider -Name NuGet -Force | Out-Null
   Install-Module Microsoft.WinGet.Client -Force -Repository PSGallery | Out-Null
@@ -99,24 +106,29 @@ Note "INFO winget list after install: exit $code"
 # 3. start it, then upgrade while it runs (what a user who forgets to close it sees)
 $forge = StartForge "start $old"
 Shot "1-forge-$old-running"
-$code = RunWinget 'upgrade-running' (@('upgrade', '--manifest', $newDir, '--log', (Join-Path $out 'upgrade-running.log')) + $common)
+$code = RunWinget 'upgrade-running' (@('upgrade', '--manifest', $newDir) + $common) 4
 Note "INFO winget upgrade while Forge runs: exit $code, entry now $((Entry).DisplayVersion)"
 StopForge
 
 # 4. upgrade in a visible console (the screenshot), Forge closed
+$cmdProc = $null
 if ((Entry).DisplayVersion -ne $new) {
   $codeFile = Join-Path $out 'upgrade.code'
   $line = "winget upgrade --manifest `"$newDir`" --accept-package-agreements --accept-source-agreements --disable-interactivity"
-  Start-Process -FilePath cmd.exe -ArgumentList "/v:on /k title winget && echo ^> $line && $line & echo !errorlevel!> `"$codeFile`""
+  $listLine = "winget list --id TANK-12.Forge --accept-source-agreements --disable-interactivity"
+  $cmdProc = Start-Process -FilePath cmd.exe -ArgumentList "/v:on /k title winget && echo ^> $line && $line & set ec=!errorlevel!& echo. & echo ^> $listLine && $listLine & echo !ec!> `"$codeFile`"" -PassThru
   foreach ($i in 1..180) { Start-Sleep 5; if (Test-Path $codeFile) { break } }
+  Start-Sleep 3
+  Shot "2-winget-console-$new"
   $code = if (Test-Path $codeFile) { (Get-Content $codeFile -TotalCount 1).Trim() } else { 'timeout' }
 } else { $code = 'done while running' }
 $e = Entry
 $shipped = (Get-Content (Join-Path $dest 'release\release.json') -Raw | ConvertFrom-Json).version
 if ($e.DisplayVersion -eq $new -and $shipped -eq $new) { Note "PASS winget upgrade $old -> $new (exit $code, entry $($e.DisplayVersion), release.json $shipped)" } else { Note "FAIL winget upgrade (exit $code, entry '$($e.DisplayVersion)', release.json '$shipped')" }
 $forge = StartForge "start $new"
-Shot "2-winget-upgrade-and-forge-$new"
+Shot "3-winget-upgrade-and-forge-$new"
 StopForge
+if ($cmdProc) { & taskkill.exe /PID $cmdProc.Id /T /F 2>&1 | Out-Null }
 
 # 5. Forge updated itself past winget's newest (a drop): the entry follows, winget offers nothing
 $sync = & (Join-Path $dest 'runtime\python.exe') -B winget-check/sync_entry.py $dest "$new.1" 2>&1 | Out-String
@@ -129,9 +141,9 @@ $code = RunWinget 'list-final' (@('list', '--id', 'TANK-12.Forge') + @('--accept
 Note "INFO winget list after self-update: exit $code"
 
 # 6. uninstall: program and entry gone, the user's settings kept
-$code = RunWinget 'uninstall' (@('uninstall', '--manifest', $newDir, '--log', (Join-Path $out 'uninstall.log')) + @('--accept-source-agreements', '--disable-interactivity'))
+$code = RunWinget 'uninstall' (@('uninstall', '--manifest', $newDir) + @('--accept-source-agreements', '--disable-interactivity'))
 if ("$code" -ne '0') {
-  $code = RunWinget 'uninstall-by-code' (@('uninstall', '--product-code', 'local.forge.Forge_is1', '--log', (Join-Path $out 'uninstall-by-code.log')) + @('--accept-source-agreements', '--disable-interactivity'))
+  $code = RunWinget 'uninstall-by-code' (@('uninstall', '--product-code', 'local.forge.Forge_is1') + @('--accept-source-agreements', '--disable-interactivity'))
   Note "INFO uninstall by manifest did not match; by product code: exit $code"
 }
 Start-Sleep 5

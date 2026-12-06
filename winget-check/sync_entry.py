@@ -35,9 +35,12 @@ def sync_uninstall_version(root: str, version: str, reg: Any = None) -> bool:
     try:
         with reg.OpenKey(reg.HKEY_CURRENT_USER, UNINSTALL_KEY, 0, access) as key:
             # Inno Setup writes the folder with a trailing backslash
-            place = str(reg.QueryValueEx(key, "InstallLocation")[0]).rstrip("\\/")
+            place = str(reg.QueryValueEx(key, "InstallLocation")[0]).strip().rstrip("\\/")
+            clean_root = root.strip().rstrip("\\/")
+            if not place or not clean_root:
+                return False
             if os.path.normcase(os.path.normpath(place)) != os.path.normcase(
-                os.path.normpath(root.rstrip("\\/"))
+                os.path.normpath(clean_root)
             ):
                 return False
             try:
