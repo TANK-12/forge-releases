@@ -10,24 +10,34 @@ It all runs on your computer, not on a website. There is no account to make, not
 
 Apps that use AI run it on your computer too, so your words stay with you; the few that use cloud AI say so.
 
-Download it once for Windows or Linux. Forge updates itself only when you ask, and one click undoes an update you don't like.
+Download it once for Windows, macOS or Linux. Forge updates itself only when you ask, and one click undoes an update you don't like.
 
 Website: https://openzenith.app/
 
 Issues: [report a problem here](https://github.com/TANK-12/forge-releases/issues/new) (say your Forge version and system).
 
-This repository holds only built files: the installers (release v0.4.13) and the update packs Forge downloads (the rolling 'Update packs' releases, with a list signed by the owner's key). The download page is https://tank-12.github.io/forge-releases/.
+This repository holds only built files: the installers (release v0.4.14) and the update packs Forge downloads (the rolling 'Update packs' releases, with a list signed by the owner's key). The download page is https://tank-12.github.io/forge-releases/.
 
 ## Windows 10 and 11
 
-- [Forge-Web-Setup-0.4.13.exe](https://github.com/TANK-12/forge-releases/releases/download/v0.4.13/Forge-Web-Setup-0.4.13.exe) (3 MB): Small setup: downloads only the apps you pick
-- [Forge-Setup-0.4.13.exe](https://github.com/TANK-12/forge-releases/releases/download/v0.4.13/Forge-Setup-0.4.13.exe) (232 MB): Full setup: everything in one file, installs offline
+Install with winget (Windows 10 and 11):
+
+```powershell
+winget install TANK-12.Forge
+```
+
+Forge is not signed yet, so if Windows says it protected your PC, click More info, then Run anyway. Update with winget upgrade TANK-12.Forge or from Forge's own Settings, Updates: both work, and winget sees the version Forge updated itself to.
+
+Microsoft is still reviewing Forge's winget listing; until it is through, the line answers that no package was found, so use the setup program instead.
+
+- [Forge-Web-Setup-0.4.14.exe](https://github.com/TANK-12/forge-releases/releases/download/v0.4.14/Forge-Web-Setup-0.4.14.exe) (3 MB): Small setup: downloads only the apps you pick
+- [Forge-Setup-0.4.14.exe](https://github.com/TANK-12/forge-releases/releases/download/v0.4.14/Forge-Setup-0.4.14.exe) (232 MB): Full setup: everything in one file, installs offline
 
 ## Linux (x64)
 
-- [Forge-0.4.13-x86_64.AppImage](https://github.com/TANK-12/forge-releases/releases/download/v0.4.13/Forge-0.4.13-x86_64.AppImage) (322 MB): Double-click to install: Forge goes into your apps menu, with the AI tools ticked
-- [forge-get-0.4.13-linux-x64.sh](https://github.com/TANK-12/forge-releases/releases/download/v0.4.13/forge-get-0.4.13-linux-x64.sh) (12 kB): Small installer script: downloads only the apps you pick
-- [forge-0.4.13-linux-x64.tar.gz](https://github.com/TANK-12/forge-releases/releases/download/v0.4.13/forge-0.4.13-linux-x64.tar.gz) (342 MB): Full download: unpack, then run ./Forge/forge --install
+- [Forge-0.4.14-x86_64.AppImage](https://github.com/TANK-12/forge-releases/releases/download/v0.4.14/Forge-0.4.14-x86_64.AppImage) (322 MB): Double-click to install: Forge goes into your apps menu, with the AI tools ticked
+- [forge-get-0.4.14-linux-x64.sh](https://github.com/TANK-12/forge-releases/releases/download/v0.4.14/forge-get-0.4.14-linux-x64.sh) (12 kB): Small installer script: downloads only the apps you pick
+- [forge-0.4.14-linux-x64.tar.gz](https://github.com/TANK-12/forge-releases/releases/download/v0.4.14/forge-0.4.14-linux-x64.tar.gz) (342 MB): Full download: unpack, then run ./Forge/forge --install
 
 ## macOS 13 or newer
 
